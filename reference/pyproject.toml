@@ -1,0 +1,20 @@
+[project]
+name = "dunkelkammer-reference"
+version = "0"
+description = "Referenzlauf mit dem gepinnten spektrafilm"
+license = "GPL-3.0-only"
+requires-python = "==3.13.*"
+dependencies = ["spektrafilm"]
+
+[tool.uv]
+package = false
+# Die Desktop-Oberfläche von spektrafilm wird für den Referenzlauf nicht gebraucht.
+override-dependencies = [
+  "pyside6; sys_platform == 'never'",
+  "qtpy; sys_platform == 'never'",
+  "napari; sys_platform == 'never'",
+  "pyconify; sys_platform == 'never'",
+]
+
+[tool.uv.sources]
+spektrafilm = { git = "https://github.com/andreavolpato/spektrafilm", rev = "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc" }

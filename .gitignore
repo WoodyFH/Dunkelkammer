@@ -1,0 +1,18 @@
+node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+playwright-report/
+
+# Eigene Fotos kommen nie ins Repo
+testdata/
+*.raf
+*.RAF
+*.dng
+*.DNG
+
+# Python-Referenz
+reference/.venv/
+reference/.uv/
+reference/out/
+__pycache__/
