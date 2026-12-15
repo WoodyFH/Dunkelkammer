@@ -10,6 +10,8 @@ export default defineConfig({
     baseURL: 'http://localhost:4173',
     // Das installierte Chrome nutzt die echte Grafikkarte, kein Download nötig.
     channel: 'chrome',
+    // Feste Farben für die Pixelvergleiche.
+    launchOptions: { args: ['--force-color-profile=srgb', '--enable-unsafe-webgpu'] },
   },
   webServer: {
     command: 'npm run build && npm run preview -- --port 4173 --strictPort',

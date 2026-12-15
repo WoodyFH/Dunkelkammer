@@ -1,11 +1,14 @@
 /** Wie gründlich demosaikiert wird. */
 export type DecodeQuality =
-  /** Halbe Kantenlänge ohne Interpolation, für die schnelle Vorschau. */
-  | 'half'
-  /** Volle Auflösung. Bei X-Trans ein Durchgang Markesteijn. */
-  | 'full-1'
-  /** Volle Auflösung. Bei X-Trans drei Durchgänge Markesteijn. */
-  | 'full-3';
+  /**
+   * Schnelle Vorschau. Bayer in halber Kantenlänge, X-Trans in voller Größe mit
+   * einfacher Interpolation, weil LibRaws halbe Größe dort Sensorwerte verwirft.
+   */
+  | 'preview'
+  /** Volle Auflösung. Bayer mit AHD, X-Trans mit einem Durchgang Markesteijn. */
+  | 'full'
+  /** Wie 'full', aber bei X-Trans mit drei Durchgängen Markesteijn. */
+  | 'fine';
 
 export interface RawInfo {
   make: string;
@@ -35,6 +38,13 @@ export interface LinearImage {
   width: number;
   height: number;
   data: Uint16Array<ArrayBuffer>;
+}
+
+export interface DecodeHooks {
+  /** Das in der Datei eingebettete JPEG, sobald es gelesen ist. */
+  onThumbnail?: (jpeg: Uint8Array<ArrayBuffer>, flip: number) => void;
+  /** Vor dem Demosaicing, dem längsten Schritt. */
+  onDemosaic?: () => void;
 }
 
 export interface DecodeTimings {

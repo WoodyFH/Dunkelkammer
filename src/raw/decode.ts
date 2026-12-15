@@ -1,5 +1,5 @@
 import { LibRaw } from '@colorhythm/libraw-wasm';
-import type { DecodeQuality, DecodeTimings, LinearImage, RawInfo } from './types.ts';
+import type { DecodeHooks, DecodeQuality, DecodeTimings, LinearImage, RawInfo } from './types.ts';
 
 /** LibRaw-Nummer für lineares Rec.2020. */
 const OUTPUT_REC2020 = 8;
@@ -19,7 +19,11 @@ export interface Decoded {
  *
  * Läuft im Web Worker und in Node (Tests).
  */
-export async function decodeRaw(bytes: ArrayBuffer, quality: DecodeQuality): Promise<Decoded> {
+export async function decodeRaw(
+  bytes: ArrayBuffer,
+  quality: DecodeQuality,
+  hooks: DecodeHooks = {},
+): Promise<Decoded> {
   const module = await LibRaw.initialize();
   const decoder = new LibRaw();
   // Der Konstruktor initialisiert asynchron. waitUntilReady() kann davor
@@ -29,9 +33,14 @@ export async function decodeRaw(bytes: ArrayBuffer, quality: DecodeQuality): Pro
   try {
     const t0 = performance.now();
     decoder.open(bytes);
+    if (hooks.onThumbnail) {
+      const jpeg = readThumbnail(decoder);
+      if (jpeg) hooks.onThumbnail(jpeg, decoder.getFlip());
+    }
     decoder.unpack();
     const info = readInfo(decoder);
     const t1 = performance.now();
+    hooks.onDemosaic?.();
 
     decoder.setUseCameraWb(1);
     decoder.setOutputColor(OUTPUT_REC2020);
@@ -42,10 +51,9 @@ export async function decodeRaw(bytes: ArrayBuffer, quality: DecodeQuality): Pro
     // LibRaw würde sonst den Weißpunkt aus dem Bildinhalt verschieben.
     decoder.setAdjustMaximumThr(0);
     decoder.setHighlight(0);
-    // Qualität 3 heißt bei Bayer AHD und bei X-Trans Markesteijn mit drei
-    // Durchgängen, Qualität 1 bei X-Trans ein Durchgang.
-    decoder.setDemosaic(info.cfa === 'xtrans' && quality === 'full-1' ? 1 : 3);
-    decoder.setHalfSize(quality === 'half' ? 1 : 0);
+    const { demosaic, half } = demosaicFor(info.cfa, quality);
+    decoder.setDemosaic(demosaic);
+    decoder.setHalfSize(half ? 1 : 0);
     decoder.dcrawProcess();
     const processed = decoder.dcrawMakeMemImage();
     const t2 = performance.now();
@@ -71,6 +79,29 @@ export async function decodeRaw(bytes: ArrayBuffer, quality: DecodeQuality): Pro
   } finally {
     decoder.dispose();
   }
+}
+
+function readThumbnail(decoder: LibRaw): Uint8Array<ArrayBuffer> | null {
+  try {
+    decoder.unpackThumb();
+    // Der Wrapper liefert den Typ als Namen der LibRaw-Konstante.
+    const thumb = decoder.dcrawMakeMemThumb() as unknown as { type_: string; data: Uint8Array };
+    return thumb.type_ === 'LIBRAW_IMAGE_JPEG' ? new Uint8Array(thumb.data) : null;
+  } catch {
+    // Ohne Vorschaubild geht es auch.
+    return null;
+  }
+}
+
+/**
+ * LibRaws Qualitätsnummern bedeuten je nach Sensor etwas anderes. Bei X-Trans
+ * ist 0 linear, 1 VNG, 2 Markesteijn mit einem und ab 3 mit drei Durchgängen.
+ */
+function demosaicFor(cfa: RawInfo['cfa'], quality: DecodeQuality) {
+  if (cfa === 'xtrans') {
+    return { demosaic: { preview: 0, full: 2, fine: 3 }[quality], half: false };
+  }
+  return { demosaic: 3, half: quality === 'preview' };
 }
 
 function readInfo(decoder: LibRaw): RawInfo {

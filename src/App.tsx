@@ -1,68 +1,30 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
-import type { DisplaySpace } from './display/toDisplay.ts';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import type { DisplaySpace } from './color/spaces.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
-import type { DecodeResponse } from './raw/decoder.worker.ts';
-import type { DecodeQuality, RawInfo } from './raw/types.ts';
+import type { DecodeResult } from './raw/decoder.worker.ts';
+import type { DecodeTimings, LinearImage, RawInfo } from './raw/types.ts';
+import { PhotoView } from './view/PhotoView.tsx';
+import { Thumbnail } from './view/Thumbnail.tsx';
 
-const QUALITIES: { value: DecodeQuality; label: string }[] = [
-  { value: 'half', label: 'Halbe Größe' },
-  { value: 'full-1', label: 'Voll' },
-  { value: 'full-3', label: 'Voll, fein' },
-];
+const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
 
-const displaySpace: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches
-  ? 'display-p3'
-  : 'srgb';
+/** Ab diesem Maßstab reicht die Vorschau nicht mehr und die volle Auflösung wird entwickelt. */
+const FULL_FROM = 0.5;
 
-type Success = Extract<DecodeResponse, { ok: true }>;
-
-type State =
-  | { status: 'empty' }
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'done'; result: Success; totalMs: number };
+type Level = 'preview' | 'full';
 
 export function App() {
-  const [file, setFile] = useState<File | null>(null);
-  const [quality, setQuality] = useState<DecodeQuality>('half');
-  const [state, setState] = useState<State>({ status: 'empty' });
+  const [file, setFile] = useState<{ file: File; id: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (!file) return;
-    const abort = new AbortController();
-    const start = performance.now();
-    setState({ status: 'loading' });
-    decodeInWorker({ file, quality, maxEdge: 2000, space: displaySpace }, abort.signal).then(
-      (response) =>
-        setState(
-          response.ok
-            ? { status: 'done', result: response, totalMs: performance.now() - start }
-            : { status: 'error', message: response.message },
-        ),
-      () => {
-        // Abgebrochen, weil eine neuere Anfrage läuft.
-      },
-    );
-    return () => abort.abort();
-  }, [file, quality]);
-
-  useEffect(() => {
-    if (state.status !== 'done' || !canvas.current) return;
-    const { width, height, data, colorSpace } = state.result.preview;
-    canvas.current.width = width;
-    canvas.current.height = height;
-    const context = canvas.current.getContext('2d', { colorSpace });
-    context?.putImageData(new ImageData(data, width, height, { colorSpace }), 0, 0);
-  }, [state]);
-
   const open = () => input.current?.click();
+
+  const choose = (chosen: File | undefined) => {
+    if (chosen) setFile((before) => ({ file: chosen, id: (before?.id ?? 0) + 1 }));
+  };
 
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    const dropped = event.dataTransfer.files[0];
-    if (dropped) setFile(dropped);
+    choose(event.dataTransfer.files[0]);
   };
 
   return (
@@ -81,60 +43,144 @@ export function App() {
         type="file"
         hidden
         onChange={(event) => {
-          const chosen = event.target.files?.[0];
-          if (chosen) setFile(chosen);
+          choose(event.target.files?.[0]);
           event.target.value = '';
         }}
       />
 
-      {!file ? (
+      {file ? (
+        <Developer key={file.id} file={file.file} />
+      ) : (
         <main className="empty">
           <p>Entwickelt RAW-Fotos wie echten Film, komplett auf deinem Gerät.</p>
           <button type="button" className="primary" onClick={open}>
             RAW-Datei öffnen
           </button>
         </main>
-      ) : (
-        <main>
-          <section className="stage" aria-busy={state.status === 'loading'}>
-            {state.status === 'done' && (
-              <canvas ref={canvas} role="img" aria-label={`Neutrale Ansicht von ${file.name}`} />
-            )}
-            {state.status === 'loading' && <p role="status">Datei wird entwickelt</p>}
-            {state.status === 'error' && (
-              <p role="alert" className="error">
-                {state.message}
-              </p>
-            )}
-          </section>
-
-          <aside>
-            <fieldset>
-              <legend>Auflösung</legend>
-              <div className="segments">
-                {QUALITIES.map(({ value, label }) => (
-                  <label key={value}>
-                    <input
-                      type="radio"
-                      name="quality"
-                      value={value}
-                      checked={quality === value}
-                      onChange={() => setQuality(value)}
-                    />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            {state.status === 'done' && (
-              <Facts name={file.name} result={state.result} totalMs={state.totalMs} />
-            )}
-          </aside>
-        </main>
       )}
     </div>
   );
+}
+
+interface Developed {
+  info: RawInfo;
+  level: Level;
+  /** Nur bis die Textur geladen ist, dann null. */
+  image: LinearImage | null;
+}
+
+/** Eine Datei: Vorschaubild, Vorschau und bei Bedarf die volle Auflösung. */
+function Developer({ file }: { file: File }) {
+  const [thumbnail, setThumbnail] = useState<{ jpeg: Uint8Array<ArrayBuffer>; flip: number }>();
+  const [developed, setDeveloped] = useState<Developed>();
+  const [shown, setShown] = useState<Level>();
+  const [step, setStep] = useState('Datei wird gelesen');
+  const [error, setError] = useState<string>();
+  const [wantFull, setWantFull] = useState(false);
+  const [timings, setTimings] = useState<Partial<Record<Level, LevelTimings>>>({});
+  const pending = useRef<{ level: Level; decode: DecodeTimings; totalMs: number; start: number }>(
+    null,
+  );
+
+  const level: Level = wantFull ? 'full' : 'preview';
+  useEffect(() => {
+    const abort = new AbortController();
+    const start = performance.now();
+    const name = level === 'full' ? 'Volle Auflösung wird entwickelt' : 'Farben werden berechnet';
+    setStep(level === 'full' ? name : 'Datei wird gelesen');
+    setError(undefined);
+
+    decodeInWorker({ file, quality: level }, abort.signal, {
+      onThumbnail: (jpeg, flip) => setThumbnail({ jpeg, flip }),
+      onDemosaic: () => setStep(name),
+    }).then(
+      (result: DecodeResult) => {
+        pending.current = {
+          level,
+          decode: result.timings,
+          totalMs: performance.now() - start,
+          start,
+        };
+        setStep('Bild wird angezeigt');
+        setDeveloped({ info: result.info, level, image: result.image });
+      },
+      (reason: Error) => {
+        if (!abort.signal.aborted) setError(reason.message);
+      },
+    );
+    return () => abort.abort();
+  }, [file, level]);
+
+  const onShown = useCallback((uploadMs: number) => {
+    const done = pending.current;
+    if (!done) return;
+    pending.current = null;
+    setTimings((all) => ({
+      ...all,
+      [done.level]: { ...done.decode, uploadMs, totalMs: performance.now() - done.start },
+    }));
+    setShown(done.level);
+    setStep('');
+    setDeveloped((current) => current && { ...current, image: null });
+  }, []);
+
+  const onScale = useCallback((scale: number) => {
+    if (scale > FULL_FROM) setWantFull(true);
+  }, []);
+
+  const info = developed?.info;
+  const sideways = info?.flip === 5 || info?.flip === 6;
+  const size = info && {
+    width: sideways ? info.sensorHeight : info.sensorWidth,
+    height: sideways ? info.sensorWidth : info.sensorHeight,
+  };
+
+  return (
+    <main>
+      <section
+        className="stage"
+        aria-busy={step !== '' && !error}
+        data-resolution={shown ?? 'none'}
+      >
+        {error && (
+          <p role="alert" className="error">
+            {error}
+          </p>
+        )}
+        {!shown && !error && thumbnail && (
+          <Thumbnail {...thumbnail} label={`Vorschaubild von ${file.name}`} />
+        )}
+        {developed && size && (
+          // Bis zum ersten Zeichnen unsichtbar, damit das Vorschaubild stehen bleibt.
+          <div className="viewer" data-hidden={!shown}>
+            <PhotoView
+              image={developed.image}
+              full={size}
+              space={space}
+              label={`Neutrale Ansicht von ${file.name}`}
+              onShown={onShown}
+              onScale={onScale}
+              onError={setError}
+            />
+          </div>
+        )}
+        {step !== '' && !error && (
+          <p role="status" className="step">
+            {step}
+          </p>
+        )}
+      </section>
+
+      <aside>
+        {info && <Facts name={file.name} info={info} timings={timings} />}
+      </aside>
+    </main>
+  );
+}
+
+interface LevelTimings extends DecodeTimings {
+  uploadMs: number;
+  totalMs: number;
 }
 
 const CFA_NAMES: Record<RawInfo['cfa'], string> = {
@@ -146,24 +192,35 @@ const CFA_NAMES: Record<RawInfo['cfa'], string> = {
 const seconds = (ms: number) =>
   `${(ms / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
 
-function Facts({ name, result, totalMs }: { name: string; result: Success; totalMs: number }) {
-  const { info, timings } = result;
+interface FactsProps {
+  name: string;
+  info: RawInfo;
+  timings: Partial<Record<Level, LevelTimings>>;
+}
+
+function Facts({ name, info, timings }: FactsProps) {
   const rows: [string, string][] = [
     ['Datei', name],
     ['Kamera', `${info.make} ${info.model}`],
     ['Software', info.software || 'keine Angabe'],
     ['Sensorfläche', `${info.sensorWidth} × ${info.sensorHeight}`],
     ['Speicherfläche', `${info.storedWidth} × ${info.storedHeight}`],
-    ['Entwickelt', `${result.linearWidth} × ${result.linearHeight}`],
     ['Schwarzwert', info.blackLevels.join(', ')],
     ['Sättigung', String(info.whiteLevel)],
     ['Sensormuster', CFA_NAMES[info.cfa]],
     ['Weißabgleich', info.whiteBalance.map((v) => v.toFixed(2).replace('.', ',')).join(' / ')],
-    ['Einlesen', seconds(timings.openMs)],
-    ['Demosaicing', seconds(timings.demosaicMs)],
-    ['Gesamt', seconds(totalMs)],
-    ['WASM-Speicher', `${Math.round(timings.wasmBytes / 2 ** 20)} MiB`],
   ];
+  const { preview, full } = timings;
+  if (preview) {
+    rows.push(['Vorschau nach', seconds(preview.totalMs)]);
+  }
+  if (full) {
+    rows.push(['Volle Auflösung nach', seconds(full.totalMs)]);
+    rows.push(['davon Demosaicing', seconds(full.demosaicMs)]);
+    rows.push(['davon Grafikspeicher', seconds(full.uploadMs)]);
+  }
+  const wasm = (full ?? preview)?.wasmBytes;
+  if (wasm) rows.push(['WASM-Speicher', `${Math.round(wasm / 2 ** 20)} MiB`]);
 
   return (
     <>

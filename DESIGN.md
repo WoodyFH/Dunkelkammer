@@ -53,4 +53,6 @@ WCAG 2.2 AA, sichtbarer Fokus, vollständig per Tastatur bedienbar, Touch-Ziele 
 
 ## Stand
 
-Phase 0 ist eine Testseite mit Messwerten. Das endgültige Design kommt in Phase 4.
+Bis Phase 3 ist es eine Testseite mit Messwerten. Das endgültige Design kommt in Phase 4.
+
+Schon fest ist der Zoom. „Einpassen“ und „100 %“ liegen unter dem Foto, das aktive davon trägt den Akzentrahmen. Der Ladeschritt steht als kurzer Text oben im Foto.

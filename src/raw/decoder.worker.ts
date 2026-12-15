@@ -1,54 +1,43 @@
-import { toDisplay, type DisplayImage, type DisplaySpace } from '../display/toDisplay.ts';
 import { decodeRaw } from './decode.ts';
 import { rejectNonRaw } from './sniff.ts';
-import type { DecodeQuality, DecodeTimings, RawInfo } from './types.ts';
+import type { DecodeQuality, DecodeTimings, LinearImage, RawInfo } from './types.ts';
 
 export interface DecodeRequest {
   file: File;
   quality: DecodeQuality;
-  maxEdge: number;
-  space: DisplaySpace;
 }
 
-export type DecodeResponse =
-  | {
-      ok: true;
-      info: RawInfo;
-      preview: DisplayImage;
-      /** Größe des vollen linearen Bilds vor dem Verkleinern. */
-      linearWidth: number;
-      linearHeight: number;
-      timings: DecodeTimings;
-    }
-  | { ok: false; message: string };
+export interface DecodeResult {
+  info: RawInfo;
+  image: LinearImage;
+  timings: DecodeTimings;
+}
+
+export type DecodeMessage =
+  | { type: 'thumbnail'; jpeg: Uint8Array<ArrayBuffer>; flip: number }
+  | { type: 'demosaic' }
+  | ({ type: 'done' } & DecodeResult)
+  | { type: 'error'; message: string };
 
 self.onmessage = async (event: MessageEvent<DecodeRequest>) => {
-  const { file, quality, maxEdge, space } = event.data;
-  const reply = (response: DecodeResponse, transfer: Transferable[] = []) =>
-    self.postMessage(response, { transfer });
+  const { file, quality } = event.data;
+  const send = (message: DecodeMessage, transfer: Transferable[] = []) =>
+    self.postMessage(message, { transfer });
 
   try {
     const bytes = await file.arrayBuffer();
     const rejection = rejectNonRaw(new Uint8Array(bytes, 0, Math.min(16, bytes.byteLength)));
-    if (rejection) return reply({ ok: false, message: rejection });
+    if (rejection) return send({ type: 'error', message: rejection });
 
-    const { info, image, timings } = await decodeRaw(bytes, quality);
-    const preview = toDisplay(image, maxEdge, space);
-    reply(
-      {
-        ok: true,
-        info,
-        preview,
-        linearWidth: image.width,
-        linearHeight: image.height,
-        timings,
-      },
-      [preview.data.buffer],
-    );
+    const result = await decodeRaw(bytes, quality, {
+      onThumbnail: (jpeg, flip) => send({ type: 'thumbnail', jpeg, flip }, [jpeg.buffer]),
+      onDemosaic: () => send({ type: 'demosaic' }),
+    });
+    send({ type: 'done', ...result }, [result.image.data.buffer]);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    reply({
-      ok: false,
+    send({
+      type: 'error',
       message: `Die Datei ließ sich nicht entwickeln (${detail}). Prüf, ob es eine unbeschädigte RAW-Datei ist.`,
     });
   }

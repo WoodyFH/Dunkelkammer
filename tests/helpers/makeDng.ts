@@ -32,7 +32,13 @@ interface Tag {
 const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8 };
 
 /** Vier gleich große Farbfelder: links oben, rechts oben, links unten, rechts unten. */
-export function makeDng(width: number, height: number, patches: [Rgb, Rgb, Rgb, Rgb]): ArrayBuffer {
+export function makeDng(
+  width: number,
+  height: number,
+  patches: [Rgb, Rgb, Rgb, Rgb],
+  /** TIFF-Ausrichtung: 1 aufrecht, 3 um 180°, 6 nach rechts, 8 nach links gedreht anzeigen. */
+  orientation: 1 | 3 | 6 | 8 = 1,
+): ArrayBuffer {
   const mosaic = new Uint16Array(width * height);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -52,7 +58,7 @@ export function makeDng(width: number, height: number, patches: [Rgb, Rgb, Rgb, 
     { id: 271, type: ASCII, values: 'Dunkelkammer' },
     { id: 272, type: ASCII, values: 'Testsensor' },
     { id: 273, type: LONG, values: [0] }, // Versatz der Bilddaten, unten gesetzt
-    { id: 274, type: SHORT, values: [1] },
+    { id: 274, type: SHORT, values: [orientation] },
     { id: 277, type: SHORT, values: [1] },
     { id: 278, type: LONG, values: [height] },
     { id: 279, type: LONG, values: [mosaic.byteLength] },

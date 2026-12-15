@@ -19,7 +19,7 @@ const patches: [Rgb, Rgb, Rgb, Rgb] = [
 
 describe('Bayer-DNG (selbst erzeugt)', () => {
   it('liefert Abmessungen, Schwarzwert und Muster', async () => {
-    const { info } = await decodeRaw(makeDng(128, 96, patches), 'full-3');
+    const { info } = await decodeRaw(makeDng(128, 96, patches), 'full');
     expect(info.cfa).toBe('bayer');
     expect(info.pattern).toEqual(['RG', 'GB']);
     expect([info.sensorWidth, info.sensorHeight]).toEqual([128, 96]);
@@ -28,7 +28,7 @@ describe('Bayer-DNG (selbst erzeugt)', () => {
   });
 
   it('bleibt linear und trifft die Farben in Rec.2020', async () => {
-    const { image } = await decodeRaw(makeDng(128, 96, patches), 'full-3');
+    const { image } = await decodeRaw(makeDng(128, 96, patches), 'full');
     const centers = [
       [32, 24],
       [96, 24],
@@ -45,9 +45,25 @@ describe('Bayer-DNG (selbst erzeugt)', () => {
     });
   });
 
-  it('halbiert die Kantenlänge in der schnellen Stufe', async () => {
-    const { image } = await decodeRaw(makeDng(128, 96, patches), 'half');
+  it('halbiert die Kantenlänge in der Vorschau', async () => {
+    const { image } = await decodeRaw(makeDng(128, 96, patches), 'preview');
     expect([image.width, image.height]).toEqual([64, 48]);
+  });
+
+  // Für jede Ausrichtung: Größe und welches Sensorfeld links oben landen muss.
+  // Feldfolge: 0 links oben, 1 rechts oben, 2 links unten, 3 rechts unten.
+  it.each([
+    [1, [128, 96], 0],
+    [3, [128, 96], 3],
+    [6, [96, 128], 2],
+    [8, [96, 128], 1],
+  ] as const)('dreht bei Ausrichtung %i richtig', async (orientation, size, topLeft) => {
+    const { image } = await decodeRaw(makeDng(128, 96, patches, orientation), 'full');
+    expect([image.width, image.height]).toEqual(size);
+    const at = (Math.round(image.height / 4) * image.width + Math.round(image.width / 4)) * 3;
+    toRec2020(patches[topLeft]!).forEach((expected, c) => {
+      expect(Math.abs(image.data[at + c]! / 65535 - expected)).toBeLessThan(0.005);
+    });
   });
 });
 
@@ -57,8 +73,14 @@ describe.skipIf(!existsSync('testdata'))('eigene Testdateien', () => {
 
   it.each(files)('%s wird dekodiert', async (name) => {
     const bytes = readFileSync(`testdata/${name}`);
-    const { info, image } = await decodeRaw(new Uint8Array(bytes).buffer, 'half');
+    let thumbnail: Uint8Array | undefined;
+    const { info, image } = await decodeRaw(new Uint8Array(bytes).buffer, 'preview', {
+      onThumbnail: (jpeg) => (thumbnail = jpeg),
+    });
     expect(info.cfa).not.toBe('other');
+    expect([thumbnail?.[0], thumbnail?.[1]]).toEqual([0xff, 0xd8]);
+    // Hochformat genau dann, wenn die Datei um 90° gedreht werden muss.
+    expect(image.height > image.width).toBe(info.flip === 5 || info.flip === 6);
     expect(info.blackLevels.every((v) => v > 0)).toBe(true);
     const long = Math.max(image.width, image.height);
     expect(long).toBeGreaterThan(1500);

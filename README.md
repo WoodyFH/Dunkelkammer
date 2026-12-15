@@ -2,7 +2,7 @@
 
 Eine Web-App, die RAW-Fotos wie analogen Film entwickelt. Belichtung, Entwicklung, Abzug und Scan werden simuliert, komplett auf dem eigenen Gerät. Kein Server, kein Konto, kein Tracking.
 
-Das Projekt steht am Anfang. Bisher dekodiert es RAW-Dateien und zeigt sie neutral an, die Filmsimulation folgt.
+Das Projekt steht am Anfang. Bisher entwickelt es RAW-Dateien neutral und zeigt sie mit Zoom bis 100 % an, die Filmsimulation folgt. Nötig ist ein Browser mit WebGPU.
 
 ## Starten
 
