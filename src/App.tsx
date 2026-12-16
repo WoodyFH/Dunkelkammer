@@ -144,8 +144,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const changedAt = useRef<number | null>(null);
   const decodeStart = useRef(0);
   const pendingDecode = useRef<{ level: Stage; timings: DecodeTimings }>(null);
-  /** Ob der angezeigte Abzug in voller Auflösung zu den Reglern passt. */
-  const [fullCurrent, setFullCurrent] = useState(false);
+  /** Werte des letzten Abzugs in voller Auflösung. */
+  const [fullLook, setFullLook] = useState<Look>();
 
   // ---- Film und Regler -------------------------------------------------
   const [filmId, setFilmId] = useState(FILMS[0]!.id);
@@ -201,10 +201,13 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     };
   }, [data, settings, autoEv, highlights]);
 
-  // Neue Werte machen die volle Auflösung und einen fertigen Export ungültig.
+  /** Ob der Abzug in voller Auflösung zu den Reglern passt. */
+  const fullCurrent = look !== undefined && fullLook === look;
+
+  // Neue Werte machen einen fertigen Export ungültig. Ein laufender bleibt
+  // bestehen und nimmt die neuen Werte.
   useEffect(() => {
-    setFullCurrent(false);
-    setExported({ status: 'idle' });
+    setExported((before) => (before.status === 'ready' ? { status: 'idle' } : before));
   }, [look]);
 
   const change = (values: Partial<Settings>) => {
@@ -253,7 +256,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     setDeveloped((current) => current && { ...current, picture: null });
   }, []);
 
-  const onRendered = useCallback((stage: Stage, ms: number) => {
+  const onRendered = useCallback((stage: Stage, ms: number, rendered: Look) => {
     const now = performance.now();
     const decoded = pendingDecode.current;
     const changed = changedAt.current;
@@ -268,7 +271,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     });
     if (decoded?.level === stage) pendingDecode.current = null;
     if (stage === 'preview') changedAt.current = null;
-    else setFullCurrent(true);
+    else setFullLook(rendered);
     setShown((before) => (before === 'full' ? 'full' : stage));
   }, []);
 
@@ -340,7 +343,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         type="button"
         className="primary"
         onClick={startExport}
-        disabled={!shown || exported.status === 'working'}
+        disabled={!shown || !look || exported.status === 'working'}
       >
         {exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}
       </button>

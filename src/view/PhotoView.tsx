@@ -31,7 +31,7 @@ interface Props {
   /** Das Bild liegt auf der Grafikkarte, die Zahlen dürfen verworfen werden. */
   onLoaded: () => void;
   onBusy: (stage: Stage | null) => void;
-  onRendered: (stage: Stage, ms: number) => void;
+  onRendered: (stage: Stage, ms: number, look: Look) => void;
   onScale: (scale: number) => void;
   onError: (message: string) => void;
 }
@@ -98,10 +98,10 @@ export function PhotoView(props: Props) {
       onBusy: (stage) => {
         if (!gone) latest.current.onBusy(stage);
       },
-      onRendered: (stage, ms) => {
+      onRendered: (stage, ms, look) => {
         if (gone) return;
         redraw();
-        latest.current.onRendered(stage, ms);
+        latest.current.onRendered(stage, ms, look);
       },
       onError: (message) => {
         if (!gone) latest.current.onError(message);

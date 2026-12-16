@@ -313,6 +313,27 @@ test('Export liefert ein JPEG in voller Auflösung', async ({ page }) => {
   image.pixel.forEach((v, c) => expect(Math.abs(v - gray![c]!)).toBeLessThan(20));
 });
 
+test('Export direkt nach dem Filmwechsel kommt trotzdem an', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await openDng(page, 1600, 1200);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  // Die Filmdaten kommen erst später, der Export darf dabei nicht verloren gehen.
+  await page.route('**/data/film/kodak_vision3_500t*', async (route) => {
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.continue();
+  });
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await film(page, 'Vision3 500T').check();
+  await expect(exportButton(page).filter({ visible: true })).toBeDisabled();
+  await expect(exportButton(page).filter({ visible: true })).toBeEnabled();
+  await exportButton(page).filter({ visible: true }).click();
+  // Noch während gerechnet wird, ändert sich ein Wert.
+  await page.getByRole('button', { name: 'Druckfarbe' }).click();
+  await slider(page, 'Kühl bis warm').fill('10');
+  expect((await download).suggestedFilename()).toBe('synthetisch-500t.jpg');
+});
+
 test('X-Trans-RAF: Zeiten für Vorschau, Regler, volle Auflösung und Export', async ({ page }) => {
   test.skip(!raf, 'keine RAF in testdata/');
   await page.goto('/');

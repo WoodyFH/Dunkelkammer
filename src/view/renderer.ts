@@ -89,8 +89,8 @@ export type Stage = 'preview' | 'full';
 export interface RendererEvents {
   /** Eine Rechnung beginnt, oder alles ist fertig (null). */
   onBusy: (stage: Stage | null) => void;
-  /** Ein Abzug ist fertig und kann gezeigt werden. */
-  onRendered: (stage: Stage, ms: number) => void;
+  /** Ein Abzug ist fertig und kann gezeigt werden. `look` sind seine Werte. */
+  onRendered: (stage: Stage, ms: number, look: Look) => void;
   onError: (message: string) => void;
 }
 
@@ -127,6 +127,8 @@ export class Renderer {
   /** Seit Beginn der laufenden Runde ist etwas Neues gekommen. */
   private again = false;
   private destroyed = false;
+  /** Während des Exports wird nichts gerechnet, sonst änderte sich das Bild unter ihm. */
+  private locked = false;
 
   private constructor(
     private readonly device: GPUDevice,
@@ -213,13 +215,14 @@ export class Renderer {
 
   /** Arbeitet ab, was aussteht: erst das Bild, dann Vorschau, dann volle Auflösung. */
   private async work() {
-    while (!this.destroyed) {
+    while (!this.destroyed && !this.locked) {
       if (this.pendingPicture) {
         await this.load();
         continue;
       }
       if (!this.input || !this.look) return;
-      const { setup, boost } = this.look;
+      const look = this.look;
+      const { setup, boost } = look;
       const version = this.version;
       const source = this.input.texture;
       const sourcePixelUm = FILM_LONG_UM / Math.max(source.width, source.height);
@@ -270,7 +273,7 @@ export class Renderer {
         this.fullVersion = version;
       }
       if (this.destroyed) return;
-      this.events.onRendered(stale ? 'preview' : 'full', performance.now() - start);
+      this.events.onRendered(stale ? 'preview' : 'full', performance.now() - start, look);
     }
   }
 
@@ -398,7 +401,13 @@ export class Renderer {
   /** JPEG in voller Auflösung. Nur gültig, wenn `fullReady` stimmt. */
   async exportJpeg(): Promise<Blob> {
     if (!this.fullReady) throw new Error('Die volle Auflösung ist noch nicht fertig.');
-    return exportJpeg(this.device, this.full!.texture, this.space);
+    this.locked = true;
+    try {
+      return await exportJpeg(this.device, this.full!.texture, this.space);
+    } finally {
+      this.locked = false;
+      this.start();
+    }
   }
 
   destroy() {
