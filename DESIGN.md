@@ -39,6 +39,7 @@ Level „dezent“. Bewegung antwortet auf eine Geste oder macht einen Wechsel v
 - Beim Öffnen geht das Vorschaubild in 600 ms in den Abzug über (bewusst länger als sonst, wie im Entwickler).
 - Filmwechsel blendet in 250 ms über. Reglerziehen blendet nie, es soll direkt wirken. „Neutral halten“ schaltet hart um, so sieht man den Unterschied.
 - Der Reiterstrich gleitet, der Inhalt darunter blendet ein.
+- Die Werkzeuge unter „Bearbeiten“ klappen in 250 ms aus ihrem Knopf auf und zu, mit Pfeil und Strich in Akzentfarbe. Hier wächst ausnahmsweise die Höhe mit, sonst sähe man die Herkunft nicht.
 - Zoom fährt ans Ziel, Verschieben läuft nach und federt am Rand zurück.
 - Die Filmliste lässt sich als Blatt nach unten wegwischen. Das angetippte Bild im Kontaktbogen wächst ins Foto.
 - Der Exportknopf zeigt den Fortschritt (beim Demosaicing als laufendes Band, weil es keinen Zwischenstand gibt) und danach ein Häkchen.

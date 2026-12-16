@@ -133,3 +133,27 @@ test('Export zeigt den Fortschritt und danach ein Häkchen', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Foto exportieren' }).filter({ visible: true })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('Werkzeuge klappen aus ihrem Knopf auf und wieder zu', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  const meter = page.getByRole('button', { name: 'Belichtungsmesser' });
+  const body = page.locator('.section .reveal').first();
+  const height = async () => (await body.boundingBox())?.height ?? 0;
+  await expect(meter).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Mittel' })).toHaveCount(0);
+
+  await meter.click();
+  await expect(meter).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Mittel' })).toBeVisible();
+  await expect.poll(height).toBeGreaterThan(80);
+
+  // Ein anderes Werkzeug schließt das erste.
+  await page.getByRole('button', { name: 'Zuschneiden' }).click();
+  await expect(meter).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(height).toBeLessThan(1);
+  await expect(page.getByRole('combobox', { name: 'Seitenverhältnis' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/aufklappen.png' });
+  await page.getByRole('button', { name: 'Zuschnitt fertig' }).click();
+  await expect(page.getByRole('combobox', { name: 'Seitenverhältnis' })).toBeHidden();
+});

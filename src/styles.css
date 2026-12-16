@@ -1287,3 +1287,65 @@ button.primary .progress[data-unknown] {
     animation: none !important;
   }
 }
+
+/* ---- Werkzeuge, die aus ihrem Knopf aufklappen ----------------------------- */
+
+.section > button {
+  width: 100%;
+}
+
+.section > button .chevron {
+  margin-left: auto;
+  transition: rotate 250ms ease;
+}
+
+.section[data-open] > button {
+  border-color: var(--accent);
+}
+
+.section[data-open] > button .chevron {
+  rotate: 180deg;
+}
+
+/* Die Höhe wächst mit, damit sichtbar ist, woher der Inhalt kommt. */
+.reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 250ms ease,
+    opacity 200ms ease,
+    visibility 0s 250ms;
+}
+
+.section[data-open] > .reveal {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 250ms ease,
+    opacity 250ms ease;
+}
+
+.reveal > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Der Strich führt vom Knopf zum Inhalt. */
+.reveal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 4px 4px 4px 12px;
+  border-left: 2px solid var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal,
+  .chevron {
+    transition: none !important;
+  }
+}

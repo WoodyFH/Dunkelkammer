@@ -3,6 +3,7 @@ import { useId } from 'react';
 import { ASPECTS, NO_GEOMETRY, type Aspect, type Geometry } from '../film/geometry.ts';
 import { TARGETS } from '../film/meter.ts';
 import { HELP, useHelp } from './help.tsx';
+import { Section } from './Section.tsx';
 import { Slider } from './Slider.tsx';
 
 export type Tool = 'crop' | 'align' | 'meter' | null;
@@ -71,11 +72,12 @@ export function EditPanel(props: Props) {
         help={props.filmOn ? HELP.exposure : HELP.exposureOff}
       />
 
-      <button type="button" aria-pressed={meter} onClick={() => onTool(meter ? null : 'meter')}>
-        <Sun {...icon} />
-        Belichtungsmesser
-      </button>
-      {meter && (
+      <Section
+        open={meter}
+        onToggle={() => onTool(meter ? null : 'meter')}
+        icon={<Sun {...icon} />}
+        label="Belichtungsmesser"
+      >
         <div className="meter">
           <p className="note">
             {props.marked
@@ -98,14 +100,14 @@ export function EditPanel(props: Props) {
             {props.message}
           </p>
         </div>
-      )}
+      </Section>
 
-      <button type="button" aria-pressed={crop} onClick={() => onTool(crop ? null : 'crop')}>
-        <Crop {...icon} />
-        {crop ? 'Zuschnitt fertig' : 'Zuschneiden'}
-      </button>
-      {crop && (
-        <>
+      <Section
+        open={crop}
+        onToggle={() => onTool(crop ? null : 'crop')}
+        icon={<Crop {...icon} />}
+        label={crop ? 'Zuschnitt fertig' : 'Zuschneiden'}
+      >
           <div className="select">
             {aspect.button}
             {aspect.text}
@@ -144,22 +146,17 @@ export function EditPanel(props: Props) {
             </button>
           </div>
 
-        </>
-      )}
+      </Section>
 
-      <button
-        type="button"
-        aria-pressed={align}
-        onClick={() => {
+      <Section
+        open={align}
+        onToggle={() => {
           props.onCorners(false);
           onTool(align ? null : 'align');
         }}
+        icon={<Frame {...icon} />}
+        label={align ? 'Ausrichten fertig' : 'Drehen und Perspektive'}
       >
-        <Frame {...icon} />
-        {align ? 'Ausrichten fertig' : 'Drehen und Perspektive'}
-      </button>
-      {align && (
-        <>
           <Slider
             label="Gerade drehen"
             unit="°"
@@ -201,8 +198,7 @@ export function EditPanel(props: Props) {
               </button>
             )}
           </div>
-        </>
-      )}
+      </Section>
 
       <div className="row">
         <button type="button" disabled={!props.onUndo} onClick={() => props.onUndo?.()}>
