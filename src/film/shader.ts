@@ -483,7 +483,9 @@ fn layerDensities(density: f32, channel: u32) -> vec3f {
 // Körner und Binomial über die Entwicklung ergeben zusammen wieder Poisson.
 fn grain(density: vec3f, at: vec2u) -> vec3f {
   var out = vec3f(0.0);
-  for (var c = 0u; c < 3u; c++) {
+  // Schwarz-Weiß hat nur eine Silberschicht.
+  let channels = select(3u, 1u, tile.grain == 2u);
+  for (var c = 0u; c < channels; c++) {
     let layers = layerDensities(density[c], c);
     for (var layer = 0u; layer < 3u; layer++) {
       let count = tile.grainCount[layer][c];
@@ -497,6 +499,7 @@ fn grain(density: vec3f, at: vec2u) -> vec3f {
       out[c] += developedGrains * (top / count) * saturation;
     }
   }
+  if (channels == 1u) { out = vec3f(out.x); }
   return out - tile.densityMin.rgb;
 }
 

@@ -11,10 +11,18 @@
   --on-accent: #161616;
   --warning: #e0b84c;
   --error: #f08a8a;
-  --radius-s: 8px;
-  --radius-m: 12px;
+  --radius-s: 2px;
+  --radius-m: 4px;
+  /* Höhe von Bedienelementen: mit der Maus fein, am Finger 44 px. */
+  --tap: 36px;
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color-scheme: dark;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --tap: 44px;
+  }
 }
 
 * {
@@ -54,9 +62,9 @@ button {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 16px;
-  border: 1px solid var(--control);
+  min-height: var(--tap);
+  padding: 4px 12px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-s);
   background: transparent;
   color: var(--text);
@@ -82,7 +90,7 @@ button.primary {
 }
 
 button.icon {
-  width: 44px;
+  width: var(--tap);
   padding: 0;
 }
 
@@ -435,6 +443,30 @@ aside {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-size: 14px;
+}
+
+/* Der Name ist antippbar und zeigt die Erklärung. */
+button.help {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+  font-weight: 400;
+  text-align: left;
+  text-decoration: underline dotted var(--control);
+  text-underline-offset: 4px;
+}
+
+button.help[aria-expanded='true'] {
+  text-decoration-color: var(--text);
+}
+
+.explain {
+  padding-left: 12px;
+  border-left: 1px solid var(--control);
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .tag {
@@ -464,9 +496,9 @@ aside {
 }
 
 .value input {
-  width: 8ch;
-  min-height: 44px;
-  padding: 4px 8px;
+  width: 7ch;
+  height: calc(var(--tap) - 8px);
+  padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-s);
   background: var(--bg);
@@ -484,7 +516,7 @@ aside {
 .track input {
   display: block;
   width: 100%;
-  height: 44px;
+  height: var(--tap);
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
@@ -493,31 +525,30 @@ aside {
 }
 
 .track input::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
+  height: 2px;
   background: var(--control);
 }
 
 .track input::-webkit-slider-thumb {
   appearance: none;
   -webkit-appearance: none;
-  width: 24px;
-  height: 24px;
-  margin-top: -10px;
-  border-radius: 50%;
+  width: 10px;
+  height: 18px;
+  margin-top: -8px;
+  border-radius: 1px;
   background: var(--text);
 }
 
 .track input::-moz-range-track {
-  height: 4px;
+  height: 2px;
   background: var(--control);
 }
 
 .track input::-moz-range-thumb {
-  width: 24px;
-  height: 24px;
+  width: 10px;
+  height: 18px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 1px;
   background: var(--text);
 }
 
@@ -534,10 +565,10 @@ aside {
 
 .marker {
   position: absolute;
-  bottom: 4px;
-  left: calc(12px + (100% - 24px) * var(--standard));
+  bottom: 2px;
+  left: calc(4px + (100% - 10px) * var(--standard));
   width: 2px;
-  height: 8px;
+  height: 5px;
   background: var(--text-muted);
 }
 
@@ -694,7 +725,7 @@ dd {
 
 @media (max-width: 599px) {
   .compact {
-    width: 44px;
+    width: var(--tap);
     padding: 0;
   }
 
@@ -806,7 +837,7 @@ dd {
   }
 
   .compact {
-    width: 44px;
+    width: var(--tap);
     padding: 0;
   }
 
@@ -873,11 +904,16 @@ dd {
   gap: 4px;
 }
 
+.select button.help {
+  justify-self: start;
+  font-size: 14px;
+}
+
 .select select {
   width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid var(--control);
+  min-height: var(--tap);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-s);
   background: var(--surface);
   color: var(--text);

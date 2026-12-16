@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Film } from '../film/films.ts';
 import type { Settings } from '../film/setup.ts';
+import { HELP } from './help.tsx';
 import { Slider } from './Slider.tsx';
 
 const GROUPS = [
@@ -17,22 +18,26 @@ interface Props {
   film: Film;
   settings: Settings;
   standard: Settings;
+  /** Push-Stufen mit echten Kurven aus Entwicklungszeiten. */
+  stops: number[];
   onChange: (change: Partial<Settings>) => void;
 }
 
 /** Die fünf Regler. Am Handy einer zur Zeit, am Laptop alle. */
-export function Controls({ film, settings, standard, onChange }: Props) {
+export function Controls({ film, settings, standard, stops, onChange }: Props) {
   const [active, setActive] = useState<Group>('exposure');
   const slide = film.paper === null;
-  // Mit echten Push-Profilen gibt es nur ganze Stufen.
-  const real = film.push?.[settings.pushStops] !== undefined;
+  const bw = film.group === 'bw';
+  // Mit echten Entwicklungszeiten oder Profilen gibt es nur ganze Stufen.
+  const whole = film.push !== undefined || stops.length > 0;
+  const real = film.push?.[settings.pushStops] !== undefined || stops.includes(settings.pushStops);
 
   return (
     <div className="controls">
       <div className="tabs" role="group" aria-label="Regler wählen">
         {GROUPS.map(({ id, label }) => (
           <button key={id} type="button" aria-pressed={active === id} onClick={() => setActive(id)}>
-            {label}
+            {bw && id === 'color' ? 'Gradation' : label}
           </button>
         ))}
       </div>
@@ -47,6 +52,7 @@ export function Controls({ film, settings, standard, onChange }: Props) {
           value={settings.exposureEv}
           standard={standard.exposureEv}
           onChange={(exposureEv) => onChange({ exposureEv })}
+          help={HELP.exposure}
         />
       </div>
 
@@ -56,12 +62,13 @@ export function Controls({ film, settings, standard, onChange }: Props) {
           unit="Stufen"
           min={-1}
           max={2}
-          step={film.push ? 1 : 0.5}
+          step={whole ? 1 : 0.5}
           value={settings.pushStops}
           standard={standard.pushStops}
           approximate={!real && settings.pushStops !== 0}
           onChange={(pushStops) => onChange({ pushStops })}
-          note={film.push ? 'Plus 1 und 2 aus den Push-Profilen.' : undefined}
+          note={whole ? 'Ganze Stufen nach echten Entwicklungszeiten.' : undefined}
+          help={HELP.push}
         />
       </div>
 
@@ -78,6 +85,7 @@ export function Controls({ film, settings, standard, onChange }: Props) {
           show={(v) => Math.round(100 * 2 ** v)}
           read={(shown) => Math.log2(Math.max(shown, 1) / 100)}
           onChange={(v) => onChange({ grainSize: 2 ** v })}
+          help={HELP.grain}
         />
       </div>
 
@@ -91,31 +99,52 @@ export function Controls({ film, settings, standard, onChange }: Props) {
           value={settings.halation}
           standard={standard.halation}
           onChange={(halation) => onChange({ halation })}
+          help={HELP.halation}
         />
       </div>
 
       <div className="group" data-active={active === 'color'}>
-        {slide && <p className="note">Diafilm wird ohne Abzug gescannt.</p>}
-        <Slider
-          label="Kühl/Warm"
-          min={-50}
-          max={50}
-          step={1}
-          value={settings.warm}
-          standard={standard.warm}
-          disabled={slide}
-          onChange={(warm) => onChange({ warm })}
-        />
-        <Slider
-          label="Grün/Magenta"
-          min={-50}
-          max={50}
-          step={1}
-          value={settings.tint}
-          standard={standard.tint}
-          disabled={slide}
-          onChange={(tint) => onChange({ tint })}
-        />
+        {bw ? (
+          <Slider
+            label="Gradation"
+            unit="%"
+            min={0.6}
+            max={1.6}
+            step={0.05}
+            show={(v) => Math.round(v * 100)}
+            read={(v) => v / 100}
+            value={settings.grade}
+            standard={standard.grade}
+            onChange={(grade) => onChange({ grade })}
+            help={HELP.grade}
+          />
+        ) : (
+          <>
+            {slide && <p className="note">Diafilm wird ohne Abzug gescannt.</p>}
+            <Slider
+              label="Kühl/Warm"
+              min={-50}
+              max={50}
+              step={1}
+              value={settings.warm}
+              standard={standard.warm}
+              disabled={slide}
+              onChange={(warm) => onChange({ warm })}
+              help={HELP.warm}
+            />
+            <Slider
+              label="Grün/Magenta"
+              min={-50}
+              max={50}
+              step={1}
+              value={settings.tint}
+              standard={standard.tint}
+              disabled={slide}
+              onChange={(tint) => onChange({ tint })}
+              help={HELP.tint}
+            />
+          </>
+        )}
       </div>
     </div>
   );

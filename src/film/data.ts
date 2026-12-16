@@ -11,7 +11,19 @@ type Value = number | null;
 
 export type HalationPreset = 'strong' | 'weak' | 'no';
 
+/** Die Kurven einer Entwicklungszeit. */
+export interface Development {
+  densityCurves: Value[][];
+  densityCurvesNormalized: Value[][];
+  densityCurvesBeforeCouplers: Value[][];
+  densityCurvesLayers: Value[][][];
+}
+
 export interface FilmData {
+  /** Schwarz-Weiß: eine Silberschicht, abgelegt als drei gleiche. */
+  bw?: boolean;
+  /** Echte Kurven je Push-Stufe, falls es Entwicklungszeiten dafür gibt. */
+  development?: Record<string, Development>;
   stock: string;
   name: string;
   type: 'negative' | 'positive';

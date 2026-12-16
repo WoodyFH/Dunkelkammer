@@ -13,6 +13,10 @@ export function About() {
         <a href={license('dunkelkammer-GPL-3.0.txt')}>GPL-3.0</a>.
       </p>
       <p>
+        Die Schwarz-Weiß-Kurven außer Double-X sind aus Datenblättern von Kodak, Ilford und Foma
+        digitalisiert und damit Näherungen.
+      </p>
+      <p>
         Das Filmmodell ist eine Portierung von{' '}
         <a href="https://github.com/andreavolpato/spektrafilm">spektrafilm</a> von Andrea Volpato.
         Die Filmdaten stammen aus dessen Profilen und stehen unter{' '}

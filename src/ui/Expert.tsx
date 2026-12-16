@@ -2,6 +2,7 @@ import { useId } from 'react';
 import type { FilmData } from '../film/data.ts';
 import { PAPERS, type Film } from '../film/films.ts';
 import type { Settings } from '../film/setup.ts';
+import { HELP, useHelp } from './help.tsx';
 import { Slider } from './Slider.tsx';
 
 /** Lange Kante des Negativs in Millimetern, wie die Beispiele in spektrafilm. */
@@ -38,6 +39,10 @@ const percent = { show: (v: number) => Math.round(v * 100), read: (v: number) =>
 export function Expert({ film, data, settings, standard, autoBoostEv, onChange, open, onToggle }: Props) {
   const id = useId();
   const slide = film.paper === null;
+  // Schwarz-Weiß hat keine Farbschichten und damit keine Kuppler.
+  const bw = film.group === 'bw';
+  const format = useHelp('Filmformat', HELP.format);
+  const paper = useHelp('Papier', HELP.paper);
   const changed = EXPERT.some((key) => settings[key] !== standard[key]);
   // Nur Papiere, für die es zu diesem Film neutrale Filterwerte gibt.
   const papers = PAPERS.filter((paper) => data.neutralFilters[paper.id]);
@@ -54,9 +59,11 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
 
       <div className="expert-body">
         <div className="select">
-          <label htmlFor={`${id}-format`}>Filmformat</label>
+          {format.button}
+          {format.text}
           <select
             id={`${id}-format`}
+            aria-label="Filmformat"
             value={settings.formatMm}
             onChange={(event) => onChange({ formatMm: Number(event.target.value) })}
           >
@@ -66,13 +73,14 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
               </option>
             ))}
           </select>
-          <p className="note">Kleineres Format heißt gröberes Korn und breitere Halation.</p>
         </div>
 
         <div className="select">
-          <label htmlFor={`${id}-paper`}>Papier</label>
+          {paper.button}
+          {paper.text}
           <select
             id={`${id}-paper`}
+            aria-label="Papier"
             disabled={slide}
             value={settings.paper ?? film.paper ?? ''}
             onChange={(event) =>
@@ -99,7 +107,7 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           standard={standard.printEv}
           disabled={slide}
           onChange={(printEv) => onChange({ printEv })}
-          note={slide ? undefined : 'Mehr macht den Abzug dunkler.'}
+          help={HELP.printEv}
         />
         <Slider
           label="Vorbelichtung"
@@ -112,10 +120,11 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           standard={standard.preflash}
           disabled={slide}
           onChange={(preflash) => onChange({ preflash })}
-          note={slide ? undefined : 'Holt Zeichnung in helle Stellen und nimmt Kontrast.'}
+          help={HELP.preflash}
         />
         <Slider
           label="Kuppler"
+          disabled={bw}
           unit="%"
           approximate
           min={0}
@@ -125,9 +134,11 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           value={settings.couplers}
           standard={standard.couplers}
           onChange={(couplers) => onChange({ couplers })}
+          help={HELP.couplers}
         />
         <Slider
           label="Sättigung"
+          disabled={bw}
           unit="%"
           approximate
           min={0}
@@ -137,7 +148,7 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           value={settings.saturation}
           standard={standard.saturation}
           onChange={(saturation) => onChange({ saturation })}
-          note="Wirkung der Kuppler zwischen den Farbschichten."
+          help={HELP.saturation}
         />
         <Slider
           label="Halationsradius"
@@ -150,6 +161,7 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           value={settings.halationSize}
           standard={standard.halationSize}
           onChange={(halationSize) => onChange({ halationSize })}
+          help={HELP.halationSize}
         />
         <Slider
           label="Lichterschätzung"
@@ -161,7 +173,7 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           value={settings.boostEv ?? autoBoostEv}
           standard={autoBoostEv}
           onChange={(boostEv) => onChange({ boostEv: boostEv === autoBoostEv ? undefined : boostEv })}
-          note="Schätzt, wie hell ausgebrannte Stellen waren."
+          help={HELP.boost}
         />
         <Slider
           label="Scanschärfe"
@@ -173,6 +185,7 @@ export function Expert({ film, data, settings, standard, autoBoostEv, onChange, 
           value={settings.sharpen}
           standard={standard.sharpen}
           onChange={(sharpen) => onChange({ sharpen })}
+          help={HELP.sharpen}
         />
       </div>
     </details>

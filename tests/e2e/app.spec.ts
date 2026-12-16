@@ -408,7 +408,7 @@ test('Filmliste mit Beschreibungen, auch per Tastatur', async ({ page }) => {
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
   await filmButton(page).click();
   const radios = page.locator('.picker-list input[type=radio]');
-  await expect(radios).toHaveCount(19);
+  await expect(radios).toHaveCount(25);
   // Jede Beschreibung passt auch bei 320 px in eine Zeile.
   const cut = await page
     .locator('.picker-list .description')
@@ -481,8 +481,8 @@ test('Kontaktbogen zeigt alle Filme und wählt per Antippen', async ({ page }) =
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
   await page.getByRole('button', { name: 'Kontaktbogen' }).click();
   const sheet = page.locator('dialog.sheet');
-  await expect(sheet.locator('li')).toHaveCount(19);
-  await expect(sheet.locator('canvas')).toHaveCount(19, { timeout: 60_000 });
+  await expect(sheet.locator('li')).toHaveCount(25);
+  await expect(sheet.locator('canvas')).toHaveCount(25, { timeout: 60_000 });
   await page.screenshot({ path: 'test-results/bogen-bayer.png' });
   await sheet.getByRole('button', { name: 'Ektar 100' }).click();
   await expect(sheet).toBeHidden();
@@ -554,6 +554,28 @@ test('Belichtung macht heller, der Expertenmodus wirkt und lässt sich zurückse
   await chooseFilm(page, 'Velvia 100');
   await expect(page.getByLabel('Papier')).toBeDisabled();
   await expect(slider(page, 'Druckbelichtung')).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Schwarz-Weiß ist neutral, hat Gradation statt Druckfarbe und erklärt seine Regler', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await expect(stage(page)).toHaveAttribute('data-resolution', /preview|full/, { timeout: 60_000 });
+  await chooseFilm(page, 'Tri-X 400');
+  await expect(page.getByText('Abzug auf Printfilm 2302.')).toBeVisible();
+  await expect
+    .poll(async () => Math.max(...(await screenColors(page, FIELDS)).map((c) => Math.max(...c) - Math.min(...c))))
+    .toBeLessThan(2);
+  await expect(slider(page, 'Gradation')).toBeVisible();
+  await expect(slider(page, 'Kühl/Warm')).toHaveCount(0);
+
+  const korn = page.getByRole('button', { name: 'Korn', exact: true }).and(page.locator('.help'));
+  await expect(page.getByText('Größe der Silberkristalle')).toHaveCount(0);
+  await korn.click();
+  await expect(korn).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByText('Größe der Silberkristalle')).toBeVisible();
+  await korn.click();
+  await expect(page.getByText('Größe der Silberkristalle')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 

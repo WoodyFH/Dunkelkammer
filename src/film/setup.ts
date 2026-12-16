@@ -45,6 +45,8 @@ export interface Settings {
   sharpen: number;
   /** Lichterschätzung in Stufen. Ohne Angabe nach dem Foto. */
   boostEv?: number;
+  /** Nur Schwarz-Weiß: Steilheit des Abzugs, 1 = wie der Printfilm. */
+  grade: number;
 }
 
 export const HALATION_AT: Record<HalationPreset, number> = { strong: 0, weak: 50, no: 100 };
@@ -64,6 +66,7 @@ export const NEUTRAL_SETTINGS: Settings = {
   saturation: 1,
   halationSize: 1,
   sharpen: 1,
+  grade: 1,
 };
 
 /** Startwerte eines Films, mit der Lichtschutzschicht aus seinem Profil. */
@@ -142,6 +145,10 @@ export interface FilmSetup {
   /** Lange Kante des Films in Mikrometern. */
   longUm: number;
   unsharpAmount: number;
+  /** Eine Silberschicht, das Korn ist in allen Kanälen dasselbe. */
+  bw: boolean;
+  /** Push-Stufe, sie wählt bei manchen Filmen die Kurven. */
+  push: number;
 }
 
 const flat = (rows: (number | null)[][]) => Float64Array.from(rows.flat(), (v) => v ?? 0);
@@ -156,6 +163,24 @@ function spectral(channel: (number | null)[][], base: (number | null)[]) {
     row.forEach((v, c) => (values[l * 4 + c] = v ?? 0));
   }
   return { values, valid };
+}
+
+/**
+ * Gradation: die Papierkurve um das Mittelgrau (log E 0) steiler oder flacher.
+ */
+function graded(curves: Float64Array, [lo, hi]: [number, number], grade: number): Float64Array {
+  if (grade === 1) return curves;
+  const n = curves.length / 3;
+  const out = new Float64Array(curves.length);
+  for (let i = 0; i < n; i++) {
+    const x = (lo + ((hi - lo) * i) / (n - 1)) * grade;
+    const at = Math.min(Math.max(((x - lo) / (hi - lo)) * (n - 1), 0), n - 1);
+    const a = Math.min(Math.floor(at), n - 2);
+    for (let c = 0; c < 3; c++) {
+      out[i * 3 + c] = curves[a * 3 + c]! + (at - a) * (curves[(a + 1) * 3 + c]! - curves[a * 3 + c]!);
+    }
+  }
+  return out;
 }
 
 /**
@@ -232,7 +257,11 @@ export function prepare(
   settings: Settings,
   options: Options = {},
 ): FilmSetup {
-  const { common, film, paper } = data;
+  const { common, paper } = data;
+  // Gibt es für diese Push-Stufe eine echte Entwicklungszeit, gelten ihre Kurven.
+  const development = data.film.development?.[settings.pushStops];
+  const film = development ? { ...data.film, ...development } : data.film;
+  const bw = film.bw === true;
   const direct = paper === null;
   const filmSide = spectral(film.channelDensity, film.baseDensity);
   // Gescannt wird der Abzug, beim Dia der Film selbst.
@@ -248,7 +277,9 @@ export function prepare(
     // Licht des Vergrößerers hinter den Farbfiltern (Kodak-CC, 100 = Dichte 1).
     // Mehr Gelb macht den Abzug kühler, mehr Magenta grüner.
     const [c, m, y] = film.neutralFilters[paper.stock]!;
-    const transmittance = [c, m - settings.tint, y - settings.warm].map((cc) => 10 ** (-cc / 100));
+    const transmittance = [c, m - (bw ? 0 : settings.tint), y - (bw ? 0 : settings.warm)].map(
+      (cc) => 10 ** (-cc / 100),
+    );
     for (let l = 0; l < WAVELENGTHS; l++) {
       if (!filmSide.valid[l]) continue;
       let light = common.enlargerIlluminant[l]!;
@@ -287,7 +318,9 @@ export function prepare(
     tcLut: data.tcLut,
     // Die Automatik skaliert das Bild selbst, der Abzug kompensiert sie nicht.
     exposureFactor: 2 ** (filmEv + settings.autoExposureEv),
-    gamma: options.pushProfile ? 1 : pushGamma(settings.pushStops),
+    gamma: options.pushProfile || development ? 1 : pushGamma(settings.pushStops),
+    bw,
+    push: settings.pushStops,
     direct,
     filmLog: film.logExposure,
     curvesNormalized,
@@ -300,7 +333,9 @@ export function prepare(
     paperLight,
     printFactor: 1,
     printLog: paper?.logExposure ?? [0, 1],
-    printCurves: paper ? flat(paper.densityCurves) : new Float64Array(256 * 3),
+    printCurves: paper
+      ? graded(flat(paper.densityCurves), paper.logExposure, bw ? settings.grade : 1)
+      : new Float64Array(256 * 3),
     paperSpectral: scanSide.values,
     scanLight,
     xyzToRgb: scanned.xyzToOutput[space],

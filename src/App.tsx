@@ -526,6 +526,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
               film={film}
               settings={settings}
               standard={standard}
+              stops={Object.keys(data!.film.development ?? {}).map(Number)}
               onChange={change}
             />
           )}
@@ -547,7 +548,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
             {paper === null
               ? 'Direktscan'
               : `Abzug auf ${PAPERS.find((p) => p.id === paper)!.name}`}. Näherung: Das
-            Spektrum wird aus RGB rekonstruiert, die Stärke der Kuppler ist geschätzt.
+            Spektrum wird aus RGB rekonstruiert,{' '}
+            {film.group !== 'bw'
+              ? 'die Stärke der Kuppler ist geschätzt.'
+              : film.film === 'bw_doublex'
+                ? 'die Korngröße ist geschätzt.'
+                : 'die Filmkurven sind aus dem Datenblatt digitalisiert.'}
           </p>
 
           {developed && size && (

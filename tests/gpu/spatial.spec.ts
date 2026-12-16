@@ -235,3 +235,38 @@ test('Kacheln hinterlassen keine Kanten', async ({ page }) => {
   expect(result.grain.share).toBeLessThan(1e-4);
 });
 
+
+test('Schwarz-Weiß hat ein gemeinsames Korn in allen Kanälen', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { loadStock } = await load('/src/film/data.ts');
+    const { prepare, NEUTRAL_SETTINGS } = await load('/src/film/setup.ts');
+    const { FilmEngine } = await load('/src/film/engine.ts');
+    const { createImageTexture, writeImage, buildMips } = await load('/src/film/texture.ts');
+    const read = async (path: string) => (await fetch(`/data/${path}`)).arrayBuffer();
+    const setup = prepare(await loadStock(read, 'bw_trix400', 'kodak_2302', 'srgb'), 'srgb', NEUTRAL_SETTINGS);
+
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter!.requestDevice();
+    const size = 256;
+    const source = createImageTexture(device, size, size, GPUTextureUsage.COPY_DST);
+    writeImage(device, source, new Float32Array(size * size * 3).fill(0.184), 1);
+    buildMips(device, source);
+    const engine = await FilmEngine.create(device, setup);
+    const { rgb } = await engine.render({ source, level: 0, sourcePixelUm: 7, grain: true, glare: false, capture: true });
+    let spread = 0;
+    let sum = 0;
+    let squares = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      spread = Math.max(spread, Math.abs(rgb[i] - rgb[i + 1]), Math.abs(rgb[i + 1] - rgb[i + 2]));
+      sum += rgb[i + 1];
+      squares += rgb[i + 1] ** 2;
+    }
+    const n = rgb.length / 3;
+    return { spread, mean: sum / n, std: Math.sqrt(squares / n - (sum / n) ** 2) };
+  });
+  console.log('Tri-X Korn', result);
+  expect(result.spread).toBeLessThan(0.002);
+  expect(result.std).toBeGreaterThan(0.002);
+});

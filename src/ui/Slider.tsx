@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { useId, useState } from 'react';
+import { useHelp } from './help.tsx';
 
 interface Props {
   label: string;
@@ -18,6 +19,8 @@ interface Props {
   approximate?: boolean;
   note?: string;
   disabled?: boolean;
+  /** Erklärung, die beim Antippen des Namens erscheint. */
+  help?: string;
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -31,6 +34,7 @@ export function Slider(props: Props) {
   const show = props.show ?? ((v: number) => v);
   const read = props.read ?? ((v: number) => v);
   const id = useId();
+  const help = useHelp(label, props.help);
   // Während getippt wird, bleibt der Text stehen, auch wenn er noch keine Zahl ist.
   const [draft, setDraft] = useState<string | null>(null);
   const [lastTap, setLastTap] = useState(0);
@@ -46,7 +50,7 @@ export function Slider(props: Props) {
   return (
     <div className="slider">
       <div className="slider-head">
-        <label htmlFor={id}>{label}</label>
+        {help.button}
         {props.approximate && <span className="tag">Näherung</span>}
         <button
           type="button"
@@ -77,11 +81,13 @@ export function Slider(props: Props) {
           <span aria-hidden="true">{unit}</span>
         </span>
       </div>
+      {help.text}
       <div className="track" style={{ ['--standard' as string]: position }}>
         <span className="marker" aria-hidden="true" />
         <input
           id={id}
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}

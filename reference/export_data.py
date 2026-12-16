@@ -264,6 +264,9 @@ def main() -> None:
         export_film(film)
     for paper in PAPERS:
         export_paper(paper)
+    import export_bw
+
+    export_bw.export()
     size = sum(path.stat().st_size for path in OUT.rglob("*") if path.is_file())
     print(f"{len(FILMS)} Filme, {len(PAPERS)} Papiere, {size / 2**20:.1f} MB")
     shutil.copy(ROOT / "SPEKTRAFILM_LICENSE.txt", OUT / "SPEKTRAFILM_LICENSE.txt")

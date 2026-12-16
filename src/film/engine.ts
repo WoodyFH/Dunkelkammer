@@ -528,7 +528,8 @@ export class FilmEngine {
       floats.set([tailWidth, tailHeight, 2 ** steps, tailWeight], 12);
       floats[16] = sharpen ? unsharpAmount : 0;
       ints[17] = options.seed ?? 1;
-      ints[18] = grainOn ? 1 : 0;
+      // 2: Schwarz-Weiß, ein gemeinsames Korn.
+      ints[18] = grainOn ? (setup.bw ? 2 : 1) : 0;
       floats.set(viewing, 20);
       floats.set(grain.values, 24);
     };
@@ -539,7 +540,7 @@ export class FilmEngine {
     if (id === undefined) this.sources.set(source, (id = ++this.sourceCount));
     const upstream = JSON.stringify([
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
-      setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm,
+      setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm, setup.push,
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);
     const reusable = single && !options.capture;

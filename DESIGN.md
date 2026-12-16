@@ -19,13 +19,18 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
   --on-accent: #161616;
   --warning: #E0B84C;
   --error: #F08A8A;
-  --radius-s: 8px;
-  --radius-m: 12px;
+  --radius-s: 2px;
+  --radius-m: 4px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 ```
 
 ## Regeln
+
+- Kantig und fein. Radien 2 und 4 px, Linien 1 px, Reglerbahn 2 px mit schmalem Knopf.
+- Bedienelemente sind mit der Maus 36 px hoch, am Finger 44 px.
+- Jeder Reglername ist antippbar (gepunktet unterstrichen) und klappt eine Erklärung darunter auf.
+- Schwarz-Weiß hat statt der Druckfarbe einen Regler „Gradation“.
 
 - Neutrale Grautöne ohne Farbstich, ein getönter Rahmen verfälscht die Beurteilung der Bildfarben.
 - Der Akzent ist rar. Nur Hauptaktion, gewählter Film und aktiver Regler. Nie als Fläche neben dem Foto. Als Text nur auf `--bg` und `--surface`.

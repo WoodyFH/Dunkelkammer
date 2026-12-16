@@ -19,7 +19,7 @@ export interface Film {
   halation?: number;
   /** Echte Profile für Push-Stufen statt der Näherung. */
   push?: Record<number, string>;
-  group: 'negative' | 'cine' | 'slide';
+  group: 'negative' | 'bw' | 'cine' | 'slide';
   /** Kürzel im Dateinamen des Exports. */
   suffix: string;
 }
@@ -34,12 +34,14 @@ export const PAPERS = [
   { id: 'fujifilm_crystal_archive_typeii', name: 'Crystal Archive' },
   { id: 'kodak_2383', name: 'Kopierfilm 2383' },
   { id: 'kodak_2393', name: 'Kopierfilm 2393' },
+  { id: 'kodak_2302', name: 'Printfilm 2302' },
 ];
 
 const ENDURA = { paper: 'kodak_portra_endura' };
 const ARCHIVE = { paper: 'fujifilm_crystal_archive_typeii' };
 const CINE = { paper: 'kodak_2383' };
 const SLIDE = { paper: null };
+const SILVER = { paper: 'kodak_2302', group: 'bw' as const };
 
 export const FILMS: Film[] = [
   {
@@ -123,6 +125,54 @@ export const FILMS: Film[] = [
     ...ARCHIVE,
     group: 'negative',
     suffix: 'xtra400',
+  },
+  {
+    id: 'trix400',
+    name: 'Tri-X 400',
+    description: 'Kräftiges Korn, klassische Reportage',
+    film: 'bw_trix400',
+    ...SILVER,
+    suffix: 'trix400',
+  },
+  {
+    id: 'hp5',
+    name: 'HP5 Plus',
+    description: 'Ausgewogen, mittleres Korn',
+    film: 'bw_hp5',
+    ...SILVER,
+    suffix: 'hp5',
+  },
+  {
+    id: 'tmax400',
+    name: 'T-Max 400',
+    description: 'Feines Korn, offene Schatten',
+    film: 'bw_tmax400',
+    ...SILVER,
+    suffix: 'tmax400',
+  },
+  {
+    id: 'delta100',
+    name: 'Delta 100',
+    description: 'Sehr feines Korn, klare Lichter',
+    film: 'bw_delta100',
+    ...SILVER,
+    suffix: 'delta100',
+  },
+  {
+    id: 'fomapan400',
+    name: 'Fomapan 400',
+    description: 'Grobes Korn, tiefes Schwarz',
+    film: 'bw_fomapan400',
+    ...SILVER,
+    suffix: 'fomapan400',
+  },
+  {
+    id: 'doublex',
+    name: 'Double-X 5222',
+    description: 'Kino, satte Schatten',
+    film: 'bw_doublex',
+    ...SILVER,
+    suffix: 'doublex',
   },
   {
     id: '500t',
@@ -220,6 +270,7 @@ export const FILMS: Film[] = [
 /** Die Gruppen in der Reihenfolge von Liste und Kontaktbogen. */
 export const GROUPS = [
   { id: 'negative', title: 'Farbnegativ' },
+  { id: 'bw', title: 'Schwarz-Weiß' },
   { id: 'cine', title: 'Kinofilm' },
   { id: 'slide', title: 'Diafilm' },
 ] as const;

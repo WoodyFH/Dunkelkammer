@@ -21,3 +21,11 @@ Geändert von: Projekt Dunkelkammer, https://github.com/WoodyFH/Dunkelkammer
 - Alle Filme und Papiere sind enthalten, neutrale Filterwerte je Papier.
 - Zahlen in den JSON-Dateien sind auf sieben gültige Stellen gekürzt.
 - Messwerte selbst wurden nicht verändert.
+
+Schwarz-Weiß (reference/export_bw.py)
+- film/bw_doublex.json und paper/kodak_2302.json stammen aus den Profilen
+  kodak_doublex und kodak_2302 im Zweig "dev" von spektrafilm (CC BY-SA 4.0).
+  Sie sind auf drei gleiche Farbschichten verteilt, beim Papier ist die
+  Belichtungsachse auf Mittelgrau verschoben.
+- Die übrigen film/bw_*.json sind eigene Näherungen, digitalisiert aus den
+  Datenblättern der Hersteller. Sie stammen nicht von spektrafilm.
