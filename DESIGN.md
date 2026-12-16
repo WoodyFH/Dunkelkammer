@@ -38,8 +38,14 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 
 ## Aufbau
 
-- **Handy.** Foto oben, darunter waagrecht scrollbare Filmleiste, darunter ein Regler zur Zeit. „Foto exportieren“ oben rechts. Safe Areas beachten.
-- **Laptop.** Foto links und groß, rechts eine 320 px breite Spalte mit Filmliste und allen fünf Reglern. Export unten in der Spalte.
+- **Kopfzeile.** „Öffnen“, „Kontaktbogen“ und am Handy „Foto exportieren“. Unter 600 px und quer sind die ersten beiden nur Symbole mit `aria-label`.
+- **Handy hoch.** Foto oben (52 % der Höhe), darunter Zoomleiste, Filmknopf, ein Regler zur Zeit über fünf Reiter.
+- **Handy quer** (Höhe bis 540 px). Foto links über die volle Höhe, rechts 360 px mit Kopfzeile und Reglern, ein Regler zur Zeit. Die Seite scrollt nicht.
+- **Laptop** (ab 900 × 541 px). Foto links, rechts 320 px mit Filmknopf und allen fünf Reglern, Export unten in der Spalte.
+
+**Filmauswahl** ist eine Aufklappliste mit Namen und einer Zeile Beschreibung je Film, gruppiert in „Beliebte“ und „Weitere“. Am Handy kommt sie als Blatt von unten, sonst liegt sie rechts. Sie ersetzt auf Wunsch die Filmleiste aus dem Auftrag, weil es viele Filme sind.
+
+**Kontaktbogen** ist ein Vollbild-Dialog mit dem eigenen Foto auf den acht Hauptfilmen, zwei Spalten, ab 620 px vier.
 
 ## Zustände
 
@@ -51,12 +57,10 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 
 WCAG 2.2 AA, sichtbarer Fokus, vollständig per Tastatur bedienbar, Touch-Ziele mindestens 44 × 44 px, kein horizontales Scrollen ab 320 px.
 
-## Stand
+## Regler
 
-Phase 3 hat eine schlichte Oberfläche mit Filmwahl, fünf Reglern und Export. Die Messwerte liegen zugeklappt darunter. Das endgültige Design mit Filmleiste aus eigenen Vorschaubildern und Lucide-Icons kommt in Phase 4.
+Name, gegebenenfalls „Näherung“, Pfeil zum Zurücksetzen (nur wenn geändert), Zahlenfeld, darunter die Bahn mit einem Strich beim Startwert. Doppeltippen setzt zurück. Der gerade bediente Regler trägt den Akzent. „Neutral“ zeigt, solange gedrückt, das Foto ohne Film.
 
-**Regler.** Name, „Standard“ (nur wenn geändert), Zahlenfeld, darunter die Bahn mit einem Strich beim Startwert. Doppeltippen setzt zurück. Am Handy ein Regler zur Zeit über fünf Reiter, ab 900 px alle untereinander.
+## App-Symbol
 
-„Neutral halten“ zeigt, solange gedrückt, die RAW-Entwicklung ohne Film.
-
-Schon fest ist der Zoom. „Einpassen“ und „100 %“ liegen unter dem Foto, das aktive davon trägt den Akzentrahmen. Der Ladeschritt steht als kurzer Text oben im Foto.
+Ein Dunkelkammerlicht, ein Kreis in Akzentfarbe mit grauem Ring auf `--bg` (`public/icon.svg`).

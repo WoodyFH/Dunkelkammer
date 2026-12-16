@@ -1,3 +1,4 @@
+import { RotateCcw } from 'lucide-react';
 import { useId, useState } from 'react';
 
 interface Props {
@@ -13,24 +14,27 @@ interface Props {
   /** Zahl im Eingabefeld, falls sie vom Reglerwert abweicht. */
   show?: (value: number) => number;
   read?: (shown: number) => number;
+  /** Der Wert ist geschätzt und nicht gemessen. */
+  approximate?: boolean;
   note?: string;
+  disabled?: boolean;
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
 /**
- * Regler mit Zahlenfeld. Der Startwert ist markiert, Doppeltippen oder
- * „Standard“ setzen zurück.
+ * Regler mit Zahlenfeld. Der Startwert ist markiert, Doppeltippen oder der
+ * Pfeil setzen zurück.
  */
 export function Slider(props: Props) {
-  const { label, value, min, max, step, standard, onChange, unit, note } = props;
+  const { label, value, min, max, step, standard, onChange, unit, note, disabled } = props;
   const show = props.show ?? ((v: number) => v);
   const read = props.read ?? ((v: number) => v);
   const id = useId();
   // Während getippt wird, bleibt der Text stehen, auch wenn er noch keine Zahl ist.
   const [draft, setDraft] = useState<string | null>(null);
   const [lastTap, setLastTap] = useState(0);
-  const changed = Math.abs(value - standard) > 1e-9;
+  const changed = !disabled && Math.abs(value - standard) > 1e-9;
   const position = (standard - min) / (max - min);
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
 
@@ -43,8 +47,15 @@ export function Slider(props: Props) {
     <div className="slider">
       <div className="slider-head">
         <label htmlFor={id}>{label}</label>
-        <button type="button" className="reset" onClick={reset} data-hidden={!changed}>
-          Standard
+        {props.approximate && <span className="tag">Näherung</span>}
+        <button
+          type="button"
+          className="icon reset"
+          aria-label={`${label} zurücksetzen`}
+          onClick={reset}
+          data-hidden={!changed}
+        >
+          <RotateCcw aria-hidden="true" size={16} strokeWidth={1.5} />
         </button>
         <span className="value">
           <input
@@ -54,6 +65,7 @@ export function Slider(props: Props) {
             min={round(show(min))}
             max={round(show(max))}
             step="any"
+            disabled={disabled}
             value={draft ?? String(round(show(value)))}
             onChange={(event) => {
               setDraft(event.target.value);
@@ -62,7 +74,7 @@ export function Slider(props: Props) {
             }}
             onBlur={() => setDraft(null)}
           />
-          {unit && <span aria-hidden="true">{unit}</span>}
+          <span aria-hidden="true">{unit}</span>
         </span>
       </div>
       <div className="track" style={{ ['--standard' as string]: position }}>
@@ -74,6 +86,7 @@ export function Slider(props: Props) {
           max={max}
           step={step}
           value={value}
+          disabled={disabled}
           aria-valuetext={`${round(show(value))} ${unit ?? ''}`}
           onChange={(event) => {
             setDraft(null);

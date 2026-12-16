@@ -1,3 +1,4 @@
+import { Download, FolderOpen, LayoutGrid, Share } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
@@ -9,7 +10,10 @@ import { BOOST_EV, defaultSettings, prepare, type Settings } from './film/setup.
 import { decodeInWorker } from './raw/decodeInWorker.ts';
 import type { DecodeResult } from './raw/decoder.worker.ts';
 import type { DecodeTimings, RawInfo } from './raw/types.ts';
+import { ContactSheet } from './ui/ContactSheet.tsx';
 import { Controls } from './ui/Controls.tsx';
+import { FilmPicker } from './ui/FilmPicker.tsx';
+import { UpdateNotice } from './ui/UpdateNotice.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
 import { previewLevel, type Look, type Picture, type Stage } from './view/renderer.ts';
 import { Thumbnail } from './view/Thumbnail.tsx';
@@ -19,11 +23,20 @@ const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'di
 /** So weit darf die Vorschau vergrößert werden, bevor die volle Auflösung nötig ist. */
 const PREVIEW_STRETCH = 1.5;
 
+/** Mit ?messen in der Adresse stehen auch die Zeiten in den Bildinfos. */
+const measuring = new URLSearchParams(location.search).has('messen');
+
+const MAIN_FILMS = FILMS.filter((film) => film.main);
+
 const stocks = new Map<string, Promise<StockData>>();
 
-/** Die Tabellen eines Films, einmal geladen. Nach einem Fehler wird neu versucht. */
-function stockOf({ film, paper }: Film): Promise<StockData> {
-  let request = stocks.get(film);
+/** Das Profil eines Films bei einer Push-Stufe, sofern es ein echtes gibt. */
+const profileOf = (film: Film, pushStops: number) => film.push?.[pushStops] ?? film.film;
+
+/** Die Tabellen eines Profils, einmal geladen. Nach einem Fehler wird neu versucht. */
+function stockOf(profile: string, paper: string | null): Promise<StockData> {
+  const key = `${profile}|${paper}`;
+  let request = stocks.get(key);
   if (!request) {
     request = loadStock(
       async (path) => {
@@ -31,16 +44,47 @@ function stockOf({ film, paper }: Film): Promise<StockData> {
         if (!response.ok) throw new Error(path);
         return response.arrayBuffer();
       },
-      film,
+      profile,
       paper,
       space,
     ).catch((error) => {
-      stocks.delete(film);
+      stocks.delete(key);
       throw error;
     });
-    stocks.set(film, request);
+    stocks.set(key, request);
   }
   return request;
+}
+
+const standardOf = (film: Film, data: StockData): Settings => ({
+  ...defaultSettings(data.film),
+  ...(film.halation !== undefined && { halation: film.halation }),
+});
+
+/** Alles, was der Shader für einen Film mit diesen Reglern braucht. */
+function makeLook(
+  film: Film,
+  data: StockData,
+  settings: Settings,
+  autoExposureEv: number,
+  highlights: Highlights,
+): Look {
+  const setup = prepare(
+    data,
+    space,
+    { ...settings, autoExposureEv },
+    { pushProfile: film.push?.[settings.pushStops] !== undefined },
+  );
+  // Höchster Rohwert im ganzen Bild, aus seinen hellsten Pixeln.
+  let maxRaw = 0;
+  const s = highlights.samples;
+  for (let i = 0; i < s.length; i += 3) {
+    maxRaw = Math.max(maxRaw, ...filmRaw(setup, s[i]!, s[i + 1]!, s[i + 2]!));
+  }
+  return {
+    setup,
+    boost: { ev: highlights.clipped ? BOOST_EV : 0, maxRaw: maxRaw * setup.exposureFactor },
+  };
 }
 
 export function App() {
@@ -58,7 +102,12 @@ export function App() {
   };
 
   return (
-    <div className="app" onDragOver={(event) => event.preventDefault()} onDrop={drop}>
+    <div
+      className="app"
+      data-open={file !== null}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={drop}
+    >
       <input
         ref={input}
         type="file"
@@ -79,12 +128,14 @@ export function App() {
           <main className="empty">
             <p>Entwickelt RAW-Fotos wie echten Film, komplett auf deinem Gerät.</p>
             <button type="button" className="primary" onClick={open}>
+              <FolderOpen aria-hidden="true" size={20} strokeWidth={1.5} />
               RAW-Datei öffnen
             </button>
             <About />
           </main>
         </>
       )}
+      <UpdateNotice />
     </div>
   );
 }
@@ -140,6 +191,10 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const [wantFull, setWantFull] = useState(false);
   const [timings, setTimings] = useState<Timings>({});
   const [exported, setExported] = useState<Export>({ status: 'idle' });
+  const [sheet, setSheet] = useState<{ open: boolean; images: Record<string, ImageData> }>({
+    open: false,
+    images: {},
+  });
   const photo = useRef<PhotoControls>(null);
   const changedAt = useRef<number | null>(null);
   const decodeStart = useRef(0);
@@ -150,14 +205,15 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   // ---- Film und Regler -------------------------------------------------
   const [filmId, setFilmId] = useState(FILMS[0]!.id);
   const film = FILMS.find((f) => f.id === filmId)!;
-  const [stock, setStock] = useState<{ id: string; data: StockData }>();
   const [chosen, setChosen] = useState<Record<string, Partial<Settings>>>({});
+  const profile = profileOf(film, chosen[film.id]?.pushStops ?? 0);
+  const [stock, setStock] = useState<{ id: string; profile: string; data: StockData }>();
 
   useEffect(() => {
     let gone = false;
-    stockOf(film).then(
+    stockOf(profile, film.paper).then(
       (data) => {
-        if (!gone) setStock({ id: film.id, data });
+        if (!gone) setStock({ id: film.id, profile, data });
       },
       () => {
         if (!gone) {
@@ -168,17 +224,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     return () => {
       gone = true;
     };
-  }, [film]);
+  }, [film, profile]);
 
+  // Beim Wechsel der Push-Stufe bleiben die Regler stehen, bis das neue Profil da ist.
   const data = stock?.id === film.id ? stock.data : undefined;
-  const standard = useMemo(
-    () =>
-      data && {
-        ...defaultSettings(data.film),
-        ...(film.halation !== undefined && { halation: film.halation }),
-      },
-    [data, film],
-  );
+  const current = stock?.id === film.id && stock.profile === profile;
+  const standard = useMemo(() => data && standardOf(film, data), [data, film]);
   const settings = useMemo(
     () => standard && { ...standard, ...chosen[film.id] },
     [standard, chosen, film],
@@ -186,20 +237,13 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
 
   const autoEv = developed?.autoExposureEv;
   const highlights = developed?.highlights;
-  const look = useMemo((): Look | undefined => {
-    if (!data || !settings || autoEv === undefined || !highlights) return undefined;
-    const setup = prepare(data, space, { ...settings, autoExposureEv: autoEv });
-    // Höchster Rohwert im ganzen Bild, aus seinen hellsten Pixeln.
-    let maxRaw = 0;
-    const s = highlights.samples;
-    for (let i = 0; i < s.length; i += 3) {
-      maxRaw = Math.max(maxRaw, ...filmRaw(setup, s[i]!, s[i + 1]!, s[i + 2]!));
-    }
-    return {
-      setup,
-      boost: { ev: highlights.clipped ? BOOST_EV : 0, maxRaw: maxRaw * setup.exposureFactor },
-    };
-  }, [data, settings, autoEv, highlights]);
+  const look = useMemo(
+    () =>
+      data && current && settings && autoEv !== undefined && highlights
+        ? makeLook(film, data, settings, autoEv, highlights)
+        : undefined,
+    [film, data, current, settings, autoEv, highlights],
+  );
 
   /** Ob der Abzug in voller Auflösung zu den Reglern passt. */
   const fullCurrent = look !== undefined && fullLook === look;
@@ -213,6 +257,11 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const change = (values: Partial<Settings>) => {
     changedAt.current = performance.now();
     setChosen((all) => ({ ...all, [film.id]: { ...all[film.id], ...values } }));
+  };
+
+  const chooseFilm = (id: string) => {
+    changedAt.current = performance.now();
+    setFilmId(id);
   };
 
   // ---- Dekodieren --------------------------------------------------------
@@ -253,7 +302,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   }, [file, level]);
 
   const onLoaded = useCallback(() => {
-    setDeveloped((current) => current && { ...current, picture: null });
+    setDeveloped((value) => value && { ...value, picture: null });
   }, []);
 
   const onRendered = useCallback((stage: Stage, ms: number, rendered: Look) => {
@@ -294,6 +343,40 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     },
     [size],
   );
+
+  // ---- Kontaktbogen ------------------------------------------------------
+  const openSheet = async () => {
+    if (autoEv === undefined || !highlights) return;
+    setSheet({ open: true, images: {} });
+    try {
+      const items = await Promise.all(
+        MAIN_FILMS.map(async (item) => {
+          const values = chosen[item.id];
+          const stockData = await stockOf(profileOf(item, values?.pushStops ?? 0), item.paper);
+          const itemSettings = { ...standardOf(item, stockData), ...values };
+          return {
+            id: item.id,
+            look: makeLook(item, stockData, itemSettings, autoEv, highlights),
+          };
+        }),
+      );
+      await photo.current!.contactSheet({
+        items,
+        onImage: (id, image) =>
+          setSheet((before) =>
+            before.open ? { open: true, images: { ...before.images, [id]: image } } : before,
+          ),
+      });
+    } catch (reason) {
+      setSheet({ open: false, images: {} });
+      setError((reason as Error).message);
+    }
+  };
+
+  const closeSheet = () => {
+    photo.current?.closeContactSheet();
+    setSheet({ open: false, images: {} });
+  };
 
   // ---- Export ------------------------------------------------------------
   const startExport = () => {
@@ -336,6 +419,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const exportButton =
     exported.status === 'ready' && sharing(exported.file) ? (
       <button type="button" className="primary" onClick={share}>
+        <Share aria-hidden="true" size={20} strokeWidth={1.5} />
         Foto sichern
       </button>
     ) : (
@@ -345,6 +429,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         onClick={startExport}
         disabled={!shown || !look || exported.status === 'working'}
       >
+        <Download aria-hidden="true" size={20} strokeWidth={1.5} />
         {exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}
       </button>
     );
@@ -359,8 +444,20 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     <>
       <header>
         <h1>Dunkelkammer</h1>
-        <button type="button" className="secondary" onClick={onOpen}>
-          Öffnen
+        <button type="button" className="compact" aria-label="Öffnen" onClick={onOpen}>
+          <FolderOpen aria-hidden="true" size={20} strokeWidth={1.5} />
+          <span>Öffnen</span>
+        </button>
+        <button
+          type="button"
+          className="compact"
+          aria-label="Kontaktbogen"
+          title="Dieses Foto auf allen Hauptfilmen"
+          disabled={!shown || exported.status === 'working'}
+          onClick={() => void openSheet()}
+        >
+          <LayoutGrid aria-hidden="true" size={20} strokeWidth={1.5} />
+          <span>Kontaktbogen</span>
         </button>
         <div className="header-export">{exportButton}</div>
       </header>
@@ -406,54 +503,48 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         </section>
 
         <aside>
-          <fieldset className="films">
-            <legend>Film</legend>
-            <div>
-              {FILMS.map(({ id, name }) => (
-                <label key={id}>
-                  <input
-                    type="radio"
-                    name="film"
-                    checked={id === filmId}
-                    onChange={() => {
-                      changedAt.current = performance.now();
-                      setFilmId(id);
-                    }}
-                  />
-                  <span>{name}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          <FilmPicker films={FILMS} value={filmId} onChange={chooseFilm} />
 
           {settings && standard && (
-            <Controls key={film.id} settings={settings} standard={standard} onChange={change} />
+            <Controls
+              key={film.id}
+              film={film}
+              settings={settings}
+              standard={standard}
+              onChange={change}
+            />
           )}
 
           <p className="note">
-            {film.name} auf {film.paperName}. Näherung: Das Spektrum wird aus RGB rekonstruiert, die
-            Stärke der Kuppler ist geschätzt.
+            {film.paper === null ? 'Direktscan' : `Abzug auf ${film.paperName}`}. Näherung: Das
+            Spektrum wird aus RGB rekonstruiert, die Stärke der Kuppler ist geschätzt.
           </p>
 
-          {developed && (
+          {developed && size && (
             <details className="facts">
-              <summary>Messwerte</summary>
-              <Facts name={file.name} developed={developed} timings={timings} />
+              <summary>Bildinfo</summary>
+              <Facts name={file.name} developed={developed} size={size} timings={timings} />
             </details>
           )}
           <About />
           <div className="panel-export">{exportButton}</div>
         </aside>
       </main>
+
+      <ContactSheet
+        open={sheet.open}
+        films={MAIN_FILMS}
+        current={filmId}
+        images={sheet.images}
+        onChoose={(id) => {
+          closeSheet();
+          chooseFilm(id);
+        }}
+        onClose={closeSheet}
+      />
     </>
   );
 }
-
-const CFA_NAMES: Record<RawInfo['cfa'], string> = {
-  xtrans: 'X-Trans, 6 × 6',
-  bayer: 'Bayer, 2 × 2',
-  other: 'Anderes Muster',
-};
 
 const seconds = (ms: number) =>
   `${(ms / 1000).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
@@ -463,36 +554,34 @@ const decimal = (value: number) => value.toFixed(2).replace('.', ',');
 interface FactsProps {
   name: string;
   developed: Developed;
+  size: { width: number; height: number };
   timings: Timings;
 }
 
-function Facts({ name, developed, timings }: FactsProps) {
+function Facts({ name, developed, size, timings }: FactsProps) {
   const { info, autoExposureEv, vignetted, skipped, highlights } = developed;
   const rows: [string, string][] = [
     ['Datei', name],
     ['Kamera', `${info.make} ${info.model}`],
-    ['Software', info.software || 'keine Angabe'],
-    ['Sensorfläche', `${info.sensorWidth} × ${info.sensorHeight}`],
-    ['Schwarzwert', info.blackLevels.join(', ')],
-    ['Sättigung', String(info.whiteLevel)],
-    ['Sensormuster', CFA_NAMES[info.cfa]],
-    ['Weißabgleich', info.whiteBalance.map(decimal).join(' / ')],
+    ['Größe', `${size.width} × ${size.height}`],
     ['Belichtungsautomatik', `${autoExposureEv > 0 ? '+' : ''}${decimal(autoExposureEv)} EV`],
     ['Ausgebrannte Lichter', highlights.clipped ? `+${BOOST_EV} EV geschätzt (Näherung)` : 'keine'],
   ];
   if (vignetted) rows.push(['Randaufhellung', 'aus dem DNG']);
   if (skipped.length > 0) rows.push(['Nicht angewandt', skipped.join(', ')]);
-  const { preview, full, slider, render } = timings;
-  if (preview) rows.push(['Vorschau nach', seconds(preview.totalMs)]);
-  if (slider !== undefined) rows.push(['Regler bis Bild', `${Math.round(slider)} ms`]);
-  if (full) {
-    rows.push(['Volle Auflösung nach', seconds(full.totalMs)]);
-    rows.push(['davon Demosaicing', seconds(full.demosaicMs)]);
+  if (measuring) {
+    const { preview, full, slider, render } = timings;
+    if (preview) rows.push(['Vorschau nach', seconds(preview.totalMs)]);
+    if (slider !== undefined) rows.push(['Regler bis Bild', `${Math.round(slider)} ms`]);
+    if (full) {
+      rows.push(['Volle Auflösung nach', seconds(full.totalMs)]);
+      rows.push(['davon Demosaicing', seconds(full.demosaicMs)]);
+    }
+    if (render !== undefined) rows.push(['Film in voller Auflösung', seconds(render)]);
+    if (timings.export !== undefined) rows.push(['Export', seconds(timings.export)]);
+    const wasm = (full ?? preview)?.wasmBytes;
+    if (wasm) rows.push(['WASM-Speicher', `${Math.round(wasm / 2 ** 20)} MiB`]);
   }
-  if (render !== undefined) rows.push(['Film in voller Auflösung', seconds(render)]);
-  if (timings.export !== undefined) rows.push(['Export', seconds(timings.export)]);
-  const wasm = (full ?? preview)?.wasmBytes;
-  if (wasm) rows.push(['WASM-Speicher', `${Math.round(wasm / 2 ** 20)} MiB`]);
 
   return (
     <dl>

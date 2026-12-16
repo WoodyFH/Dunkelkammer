@@ -9,12 +9,23 @@ import {
   type Ref,
 } from 'react';
 import type { DisplaySpace } from '../color/spaces.ts';
-import { NoWebGpu, Renderer, type Look, type Picture, type Show, type Stage } from './renderer.ts';
+import { Eye, Maximize, Minimize2 } from 'lucide-react';
+import {
+  NoWebGpu,
+  Renderer,
+  type Look,
+  type Picture,
+  type SheetRequest,
+  type Show,
+  type Stage,
+} from './renderer.ts';
 import { clampView, fitScale, fitView, panBy, zoomAt, type Size, type View } from './viewport.ts';
 
 export interface PhotoControls {
   /** JPEG in voller Auflösung, erst wenn diese gerechnet ist. */
   exportJpeg: () => Promise<Blob>;
+  contactSheet: (request: SheetRequest) => Promise<void>;
+  closeContactSheet: () => void;
 }
 
 interface Props {
@@ -134,6 +145,11 @@ export function PhotoView(props: Props) {
         if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
         return renderer.current.exportJpeg();
       },
+      contactSheet: (request) => {
+        if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
+        return renderer.current.contactSheet(request);
+      },
+      closeContactSheet: () => renderer.current?.closeContactSheet(),
     }),
     [],
   );
@@ -303,15 +319,19 @@ export function PhotoView(props: Props) {
           aria-pressed={zoom.fitted}
           onClick={() => apply(fitView({ width, height }, surface()))}
         >
+          <Minimize2 aria-hidden="true" size={16} strokeWidth={1.5} />
           Einpassen
         </button>
         <button type="button" aria-pressed={zoom.full} onClick={() => zoomTo(1)}>
+          <Maximize aria-hidden="true" size={16} strokeWidth={1.5} />
           100 %
         </button>
         <span className="percent">{zoom.percent} %</span>
         <button
           type="button"
           className="compare"
+          aria-label="Neutral halten"
+          title="Gedrückt halten zeigt das Foto ohne Film"
           aria-pressed={neutral}
           onPointerDown={(event) => {
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -324,7 +344,8 @@ export function PhotoView(props: Props) {
           onBlur={() => compare(false)}
           onContextMenu={(event) => event.preventDefault()}
         >
-          Neutral halten
+          <Eye aria-hidden="true" size={16} strokeWidth={1.5} />
+          Neutral
         </button>
       </div>
     </>

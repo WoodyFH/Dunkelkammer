@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 3 (Korn, Halation, Regler). Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 4 (Version 1). Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 ## Zusammenarbeit
 
@@ -33,7 +33,7 @@ src/raw/decode.ts          LibRaw neutral: linear, Rec.2020, 16 Bit (läuft auch
 src/raw/decoder.worker.ts  Dekodieren, Korrekturen, Belichtungsautomatik, hellste Pixel
 src/raw/dng.ts             DNG-Opcodes, Randaufhellung
 src/film/data.ts           Lädt die Tabellen aus public/data/
-src/film/films.ts          Die wählbaren Filme
+src/film/films.ts          Alle Filme mit Beschreibung, Papier und Push-Profilen
 src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
 src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
 src/film/shader.ts         Dasselbe in WGSL, dazu die Schritte je Kachel und das Korn
@@ -42,8 +42,8 @@ src/film/engine.ts         Ablauf je Kachel, Vorlauf, Wiederverwendung von Zwisc
 src/film/gpu.ts            Tabellen auf der Grafikkarte
 src/view/renderer.ts       Vorschau und volle Auflösung, Anzeige mit Zoom
 src/view/exportJpeg.ts     JPEG in Streifen aus der Textur
-src/ui/                    Regler
-src/App.tsx                Oberfläche (schlicht, Design folgt in Phase 4)
+src/ui/                    Filmliste, Regler, Kontaktbogen, Versionshinweis
+src/App.tsx                Zusammenspiel von Dekodieren, Regler, Abzug und Export
 reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
 tests/gpu/                 Shader gegen spektrafilm
 ```
@@ -81,14 +81,25 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Belichtung** wird im Abzug ausgeglichen, wie in spektrafilm.
 - **Glare** ist nur als Mittelwert enthalten, ohne sein Rauschen.
 - **Export** ist ein JPEG (Qualität 0,93) im Anzeigefarbraum, ohne Metadaten.
+- **Diafilm** wird ohne Abzug gescannt, unter dem Betrachtungslicht aus dem Filmprofil, ohne Glare. Push ändert dort nur die Steilheit (Näherung), die Belichtung bleibt.
+- **Portra 800** nimmt für +1 und +2 die Profile `_push1` und `_push2` ohne Gamma. Sie halten das Mittelgrau, die Näherung der anderen Filme dunkelt es ab.
+- **Beschreibungen** in `films.ts` sind an Graukeil und Farbtafel gemessen. Mittelgrau ist bei allen Negativfilmen neutral.
 
 ## Referenzvergleich
 
-Ohne Korn und räumliche Effekte (Ziel ΔE00 Mittel unter 1, Maximum unter 3): sieben Fälle mit Portra 400 und 500T, Mittel 0,002, Maximum 0,0034.
+Ohne Korn und räumliche Effekte (Ziel ΔE00 Mittel unter 1, Maximum unter 3): 48 Fälle über alle 20 Filme und 8 Papiere, größtes Mittel 0,008, größtes Maximum 0,027.
 
 Heller Punkt mit Halation, Streuung und Kupplern, vier Fälle: Dichte höchstens 0,009 Abweichung, ΔE00 höchstens 0,51.
 
-Korn, sechs Dichtestufen je Film (Ziel 5 %): Mittelwert 0,11 %, Streuung höchstens 0,69 %.
+Korn, sechs Dichtestufen für Portra 400, 500T und Velvia (Ziel 5 %): Mittelwert höchstens 0,4 %, Streuung höchstens 0,71 %. Bei Velvia +4 EV ist die Dichte praktisch null, dort zählt nur die Streuung.
+
+## Offline und Installation
+
+`vite-plugin-pwa` speichert beim ersten Besuch alles (rund 7 MB). Neue Fassungen werden erst nach „Neu laden“ aktiv. Die Spektraltabellen liegen in halber Genauigkeit (`.tc.f16`). Symbole entstehen aus `public/icon.svg`.
+
+## Messen
+
+Mit `?messen` an der Adresse stehen die Zeiten unter „Bildinfo“.
 
 ## Randaufhellung
 
@@ -102,20 +113,21 @@ Elf Dateien, gleiche Einstellungen, pixelweise. Die Vorschau ist bitgleich. Die 
 
 | Schritt | X-T1-RAF, 16 MP | iPhone-DNG, 12 MP |
 |---|---|---|
-| Vorschau sichtbar | 6 bis 8 s | 4 s |
-| Regler Druckfarbe, Korn | 70 bis 90 ms | |
-| Regler Belichtung, Halation (Ziel unter 100 ms) | 150 bis 180 ms | |
-| Film in voller Auflösung | 5 bis 9 s | 3 s |
+| Vorschau sichtbar | 6 bis 7 s | 4 s |
+| Regler Druckfarbe, Korn | 65 bis 90 ms | |
+| Regler Belichtung, Halation (Ziel unter 100 ms) | 140 bis 180 ms | |
+| Kontaktbogen, acht Filme | 1 s | 1,5 s |
 | Export (Ziel unter 30 s) | 26 bis 34 s | 13 s |
 
 Die Zeiten schwanken mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
 
 ## Offen
 
-- Export der X-T1 liegt je nach Gerätezustand über 30 s. Das Demosaicing braucht davon 15 bis 21 s. Möglichkeiten sind ein eigener LibRaw-Build oder ein Demosaicing auf der Grafikkarte.
+- Export der X-T1 liegt je nach Gerätezustand über 30 s. Das Demosaicing braucht davon 15 bis 21 s.
 - Belichtung und Halation liegen über 100 ms.
 - Die X-Trans-Vorschau ist träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
-- Der Halationshof von „500T ohne Lichtschutz“ ist schmal. Er folgt den Werten von spektrafilm (50 µm). Ob der Look gefällt, entscheidet sich an echten Nachtfotos.
+- Der Halationshof von „500T ohne Lichtschutz“ ist schmal. Er folgt den Werten von spektrafilm (50 µm).
+- Die Wahl eines anderen Papiers kommt mit dem Expertenmodus in Phase 5. Die Daten dafür liegen schon vor.
 - Lizenz der Daten zur spektralen Rekonstruktion (`data/luts/spectral_upsampling`, von hanatos) ist in spektrafilm nicht eindeutig. Vorläufig wie der Code unter GPL-3.0.
 
 ## Lizenzen

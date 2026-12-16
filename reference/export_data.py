@@ -9,6 +9,7 @@ Ausgabe: public/data/. Abgeleitet aus Profilen unter CC BY-SA 4.0.
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 import shutil
 from pathlib import Path
@@ -16,7 +17,7 @@ from pathlib import Path
 import colour
 import numpy as np
 
-from spektrafilm import digest_params, init_params
+from spektrafilm import digest_params, init_params, load_profile
 from spektrafilm.config import STANDARD_OBSERVER_CMFS
 from spektrafilm.model.color_filters import custom_dichroic_filters
 from spektrafilm.model.couplers import (
@@ -28,17 +29,19 @@ from spektrafilm.runtime.params_builder import _HALATION_PRESETS
 from spektrafilm.runtime.pipeline import SimulationPipeline
 from spektrafilm.utils.fast_gaussian_filter import _EXPONENTIAL_GAUSSIAN_FITS
 from spektrafilm.utils import gamut_compression as gamut
+from spektrafilm.utils.io import read_neutral_print_filters
 from spektrafilm.utils.morph_curves import apply_print_curves_morph
 from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy
 
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "public" / "data"
 
-# (Film, Papier). Phase 3: Portra 400 und Vision3 500T.
-STOCKS = [
-    ("kodak_portra_400", "kodak_portra_endura"),
-    ("kodak_vision3_500t", "kodak_2383"),
-]
+PROFILES = sorted(
+    path.stem for path in (Path(importlib.resources.files("spektrafilm")) / "data" / "profiles").glob("*.json")
+)
+INFO = {name: load_profile(name).info for name in PROFILES}
+FILMS = [name for name in PROFILES if INFO[name].stage == "filming"]
+PAPERS = [name for name in PROFILES if INFO[name].stage == "printing"]
 INPUT_SPACE = "ITU-R BT.2020"
 OUTPUT_SPACES = {"srgb": "sRGB", "display-p3": "Display P3"}
 
@@ -49,27 +52,57 @@ def clean(array: np.ndarray) -> list:
     return np.where(np.isfinite(values), values, None).tolist()
 
 
+def shorten(value):
+    """Sieben gültige Stellen reichen für float32 und halbieren die Dateien."""
+    if isinstance(value, float):
+        return float(f"{value:.7g}")
+    if isinstance(value, dict):
+        return {key: shorten(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [shorten(item) for item in value]
+    return value
+
+
 def write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"{path.relative_to(ROOT)}  {path.stat().st_size / 1024:.0f} KB")
+    path.write_text(json.dumps(shorten(data), separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 def write_f32(path: Path, array: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     np.asarray(array, dtype="<f4").tofile(path)
-    print(f"{path.relative_to(ROOT)}  {path.stat().st_size / 1024:.0f} KB")
 
 
-def base_params(film: str, paper: str):
-    params = init_params(film, paper)
+def write_f16(path: Path, array: np.ndarray) -> None:
+    """Halbe Genauigkeit: relativ 0,05 %, weit unter dem sichtbaren Unterschied."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.asarray(array, dtype="<f2").tofile(path)
+
+
+def base_params(film: str, paper: str | None):
+    positive = INFO[film].type == "positive"
+    params = init_params(film, paper or "kodak_portra_endura")
+    params.io.scan_film = positive
     params.io.input_color_space = INPUT_SPACE
     params.camera.auto_exposure = False
     params.debug.deactivate_stochastic_effects = True
     return digest_params(params)
 
 
-def export_film(film: str, paper: str) -> None:
+def viewing(profile) -> tuple[np.ndarray, dict]:
+    """Betrachtungslicht und die Matrizen in die Anzeigefarbräume."""
+    illuminant = standard_illuminant(profile.info.viewing_illuminant)
+    cmfs = np.asarray(STANDARD_OBSERVER_CMFS[:])
+    white = colour.XYZ_to_xy(illuminant @ cmfs / np.sum(illuminant * cmfs[:, 1]))
+    to_output = {
+        key: colour.XYZ_to_RGB(np.eye(3), colour.RGB_COLOURSPACES[name], illuminant=white).T.tolist()
+        for key, name in OUTPUT_SPACES.items()
+    }
+    return np.asarray(illuminant), to_output
+
+
+def export_film(film: str) -> None:
+    paper = INFO[film].target_print
     params = base_params(film, paper)
     pipeline = SimulationPipeline(params)
     profile = params.film
@@ -79,7 +112,7 @@ def export_film(film: str, paper: str) -> None:
 
     sensitivity = np.nan_to_num(10 ** profile.data.log_sensitivity)
     tc_lut = pipeline._lut_service.get_filming_tc_lut(sensitivity)
-    write_f32(OUT / "film" / f"{film}.tc.f32", tc_lut)
+    write_f16(OUT / "film" / f"{film}.tc.f16", tc_lut)
 
     couplers = params.film_render.dir_couplers
     matrix = compute_dir_couplers_matrix(couplers) * couplers.amount
@@ -106,6 +139,17 @@ def export_film(film: str, paper: str) -> None:
         }
         for name in ("strong", "weak", "no")
     }
+    # Neutrale Filterwerte je Papier. Ein Dia wird ohne Abzug gescannt.
+    filters = {}
+    if profile.info.type == "negative":
+        database = read_neutral_print_filters()
+        for name in PAPERS:
+            values = database.get(name, {}).get(params.enlarger.illuminant, {}).get(film)
+            if values is not None:
+                filters[name] = [float(v) for v in values]
+        assert paper in filters, f"Keine neutralen Filter für {film} auf {paper}"
+    illuminant, to_output = viewing(profile)
+
     write_json(OUT / "film" / f"{film}.json", {
         "stock": film,
         "name": profile.info.name,
@@ -120,11 +164,9 @@ def export_film(film: str, paper: str) -> None:
         "couplerMatrix": matrix.tolist(),
         "channelDensity": clean(profile.data.channel_density),
         "baseDensity": clean(profile.data.base_density),
-        "neutralFiltersCmy": [
-            params.enlarger.c_filter_neutral,
-            params.enlarger.m_filter_neutral,
-            params.enlarger.y_filter_neutral,
-        ],
+        "neutralFilters": filters,
+        "viewingIlluminant": illuminant.tolist(),
+        "xyzToOutput": to_output,
         # [Stützstelle][Teilschicht][Farbschicht]
         "densityCurvesLayers": clean(layers),
         "antihalation": profile.info.antihalation,
@@ -160,25 +202,17 @@ def export_film(film: str, paper: str) -> None:
     })
 
 
-def export_paper(film: str, paper: str) -> None:
-    params = base_params(film, paper)
-    profile = params.print
+def export_paper(paper: str) -> None:
+    profile = load_profile(paper)
     log_exposure = np.asarray(profile.data.log_exposure)
+    params = init_params("kodak_portra_400", paper)
     curves = apply_print_curves_morph(
         log_exposure,
         profile.data.density_curves_model,
         params.print_render.density_curves_morph,
         profile_type=profile.info.type,
     )
-
-    illuminant = standard_illuminant(profile.info.viewing_illuminant)
-    cmfs = np.asarray(STANDARD_OBSERVER_CMFS[:])
-    xyz_white = illuminant @ cmfs / np.sum(illuminant * cmfs[:, 1])
-    white = colour.XYZ_to_xy(xyz_white)
-    to_output = {
-        key: colour.XYZ_to_RGB(np.eye(3), colour.RGB_COLOURSPACES[name], illuminant=white).T.tolist()
-        for key, name in OUTPUT_SPACES.items()
-    }
+    illuminant, to_output = viewing(profile)
 
     write_json(OUT / "paper" / f"{paper}.json", {
         "stock": paper,
@@ -188,7 +222,7 @@ def export_paper(film: str, paper: str) -> None:
         "densityCurves": clean(curves),
         "channelDensity": clean(profile.data.channel_density),
         "baseDensity": clean(profile.data.base_density),
-        "viewingIlluminant": np.asarray(illuminant).tolist(),
+        "viewingIlluminant": illuminant.tolist(),
         "xyzToOutput": to_output,
     })
 
@@ -209,7 +243,7 @@ def export_common() -> None:
             "hueCount": len(hue),
         }
 
-    spec = base_params(*STOCKS[0]).io.output_gamut_compress
+    spec = init_params().io.output_gamut_compress
     assert spec.algorithm == "cam16ucs"
     write_json(OUT / "common.json", {
         "cmfs": np.asarray(STANDARD_OBSERVER_CMFS[:]).tolist(),
@@ -226,9 +260,12 @@ def main() -> None:
     shutil.rmtree(OUT, ignore_errors=True)
     OUT.mkdir(parents=True)
     export_common()
-    for film, paper in STOCKS:
-        export_film(film, paper)
-        export_paper(film, paper)
+    for film in FILMS:
+        export_film(film)
+    for paper in PAPERS:
+        export_paper(paper)
+    size = sum(path.stat().st_size for path in OUT.rglob("*") if path.is_file())
+    print(f"{len(FILMS)} Filme, {len(PAPERS)} Papiere, {size / 2**20:.1f} MB")
     shutil.copy(ROOT / "SPEKTRAFILM_LICENSE.txt", OUT / "SPEKTRAFILM_LICENSE.txt")
     shutil.copy(Path(__file__).parent / "CHANGELOG.txt", OUT / "CHANGELOG.txt")
 

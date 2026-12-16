@@ -117,7 +117,7 @@ export class FilmProcessor {
     const [filmLo, filmHi] = setup.filmLog;
     const [printLo, printHi] = setup.printLog;
     vector(setup.exposureFactor, filmLo, filmHi, setup.positive ? 1 : 0);
-    vector(setup.printFactor, printLo, printHi);
+    vector(setup.printFactor, printLo, printHi, setup.direct ? 1 : 0);
     vector(...setup.densityMax);
     vector(setup.cam.luminance, setup.cam.nbb, setup.cam.exponent, setup.cam.chromaBase);
     vector(...setup.cam.adaptation, setup.cam.white);

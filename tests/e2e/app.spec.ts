@@ -24,7 +24,15 @@ const fact = (page: Page, term: string) =>
 const value = async (page: Page, term: string) => (await fact(page, term).textContent()) ?? '';
 /** Die Messwerte liegen zugeklappt, für toHaveText genügt textContent. */
 const slider = (page: Page, name: string) => page.getByRole('spinbutton', { name: `${name}, Wert` });
-const film = (page: Page, name: string) => page.getByRole('radio', { name, exact: true });
+const filmButton = (page: Page) => page.locator('.picker-button');
+/** Öffnet die Filmliste und wählt mit der Maus. */
+async function chooseFilm(page: Page, name: string) {
+  await filmButton(page).click();
+  await page.locator('.picker-list label', { has: page.getByRole('radio', { name, exact: true }) }).click();
+  await expect(page.locator('.picker-list')).toBeHidden();
+}
+const reset = (page: Page, label: string) =>
+  page.getByRole('button', { name: `${label} zurücksetzen` });
 /** Exportknopf oben rechts (schmal) oder unten in der Spalte (breit). */
 const exportButton = (page: Page) =>
   page.getByRole('button', { name: /Foto exportieren|Wird exportiert|Foto sichern/ });
@@ -264,15 +272,15 @@ test('Regler und Filme ändern das Bild und lassen sich zurücksetzen', async ({
   const start = await gray();
 
   // Wärmer: mehr Rot als Blau im Grau.
-  await slider(page, 'Kühl bis warm').fill('25');
+  await slider(page, 'Kühl/Warm').fill('25');
   await expect.poll(async () => (await gray())[0]! - (await gray())[2]!).toBeGreaterThan(start[0]! - start[2]! + 8);
-  await page.getByRole('button', { name: 'Standard' }).filter({ visible: true }).click();
+  await reset(page, 'Kühl/Warm').click();
   await expect.poll(async () => Math.abs((await gray())[0]! - start[0]!)).toBeLessThan(3);
 
   // Magenta heißt mehr Rot und Blau, weniger Grün.
-  await slider(page, 'Grün bis magenta').fill('25');
+  await slider(page, 'Grün/Magenta').fill('25');
   await expect.poll(async () => (await gray())[1]!).toBeLessThan(start[1]! - 5);
-  await slider(page, 'Grün bis magenta').fill('0');
+  await slider(page, 'Grün/Magenta').fill('0');
 
   // Doppelklick auf den Regler setzt zurück.
   await slider(page, 'Push/Pull').fill('2');
@@ -280,13 +288,13 @@ test('Regler und Filme ändern das Bild und lassen sich zurücksetzen', async ({
   await expect(slider(page, 'Push/Pull')).toHaveValue('0');
 
   await expect(slider(page, 'Halation')).toHaveValue('0');
-  await film(page, '500T ohne Lichtschutz').check();
+  await chooseFilm(page, '500T ohne Lichtschutz');
   await expect(slider(page, 'Halation')).toHaveValue('100');
   await expect.poll(async () => {
     const [a] = await screenColors(page, [[0.65, 0.3]]);
     return Math.abs(a![0]! - start[0]!);
   }).toBeGreaterThan(10);
-  await film(page, 'Portra 400').check();
+  await chooseFilm(page, 'Portra 400');
   await expect.poll(async () => Math.abs((await gray())[0]! - start[0]!)).toBeLessThan(3);
 });
 
@@ -324,19 +332,19 @@ test('Export direkt nach dem Filmwechsel kommt trotzdem an', async ({ page }) =>
     await route.continue();
   });
   const download = page.waitForEvent('download', { timeout: 90_000 });
-  await film(page, 'Vision3 500T').check();
+  await chooseFilm(page, 'Vision3 500T');
   await expect(exportButton(page).filter({ visible: true })).toBeDisabled();
   await expect(exportButton(page).filter({ visible: true })).toBeEnabled();
   await exportButton(page).filter({ visible: true }).click();
   // Noch während gerechnet wird, ändert sich ein Wert.
-  await page.getByRole('button', { name: 'Druckfarbe' }).click();
-  await slider(page, 'Kühl bis warm').fill('10');
+  await page.getByRole('button', { name: 'Druckfarbe', exact: true }).click();
+  await slider(page, 'Kühl/Warm').fill('10');
   expect((await download).suggestedFilename()).toBe('synthetisch-500t.jpg');
 });
 
 test('X-Trans-RAF: Zeiten für Vorschau, Regler, volle Auflösung und Export', async ({ page }) => {
   test.skip(!raf, 'keine RAF in testdata/');
-  await page.goto('/');
+  await page.goto('/?messen');
   await page.locator('input[type=file]').setInputFiles(`testdata/${raf}`);
   await expect(page.getByRole('img', { name: `Vorschaubild von ${raf}` })).toBeVisible();
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview', { timeout: 60_000 });
@@ -344,7 +352,7 @@ test('X-Trans-RAF: Zeiten für Vorschau, Regler, volle Auflösung und Export', a
 
   for (const [name, next] of [
     ['Belichtung', '0.7'],
-    ['Kühl bis warm', '10'],
+    ['Kühl/Warm', '10'],
     ['Korn', '200'],
     ['Halation', '60'],
   ] as const) {
@@ -391,4 +399,144 @@ test('Alle Testdateien, dazu schmale Breiten', async ({ page }) => {
     expect(overflow).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/breite-${width}.png`, fullPage: true });
   }
+});
+
+test('Filmliste mit Beschreibungen, auch per Tastatur', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/');
+  await openDng(page, 1600, 1200);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  await filmButton(page).click();
+  const radios = page.locator('.picker-list input[type=radio]');
+  await expect(radios).toHaveCount(19);
+  // Jede Beschreibung passt auch bei 320 px in eine Zeile.
+  const cut = await page
+    .locator('.picker-list .description')
+    .evaluateAll((items) => items.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  expect(cut).toEqual([]);
+  await page.screenshot({ path: 'test-results/filmliste-320.png' });
+
+  // Pfeiltaste wählt und lässt die Liste offen, Enter schließt sie.
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.picker-list')).toBeVisible();
+  await expect(filmButton(page)).toContainText('Portra 800');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.picker-list')).toBeHidden();
+});
+
+for (const [width, height] of [
+  [375, 667],
+  [1280, 720],
+  [844, 390],
+] as const) {
+  test(`Filmliste ist bei ${width} × ${height} bis zum letzten Film erreichbar`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    await openDng(page, 1600, 1200);
+    await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+    await filmButton(page).click();
+    await expect(page.locator('.picker-list')).toBeVisible();
+    // Nach dem Einblenden steht die Liste ganz im Bild.
+    await page.waitForTimeout(300);
+    const box = (await page.locator('.picker-list').boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(height + 1);
+    await page.keyboard.press('Escape');
+    await chooseFilm(page, 'Kodachrome 64');
+    await expect(filmButton(page)).toContainText('Kodachrome 64');
+  });
+}
+
+test('Diafilm: ohne Abzug, Druckfarbe gesperrt', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 1600, 1200);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  const [before] = await screenColors(page, [[0.65, 0.3]]);
+  await chooseFilm(page, 'Velvia 100');
+  await expect(page.getByText('Diafilm wird ohne Abzug gescannt.')).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Kühl/Warm' })).toBeDisabled();
+  await expect
+    .poll(async () => {
+      const [now] = await screenColors(page, [[0.65, 0.3]]);
+      return Math.abs(now![0]! - before![0]!) + Math.abs(now![2]! - before![2]!);
+    })
+    .toBeGreaterThan(8);
+});
+
+test('Portra 800 nimmt für plus 1 und 2 die Push-Profile', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 1600, 1200);
+  await chooseFilm(page, 'Portra 800');
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  const profile = page.waitForRequest(/portra_800_push2\.json$/);
+  await slider(page, 'Push/Pull').fill('2');
+  await profile;
+  await expect(exportButton(page).filter({ visible: true })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Kontaktbogen zeigt acht Filme und wählt per Antippen', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 1600, 1200);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  await page.getByRole('button', { name: 'Kontaktbogen' }).click();
+  const sheet = page.locator('dialog.sheet');
+  await expect(sheet.locator('li')).toHaveCount(8);
+  await expect(sheet.locator('canvas')).toHaveCount(8, { timeout: 60_000 });
+  await page.screenshot({ path: 'test-results/bogen-bayer.png' });
+  await sheet.getByRole('button', { name: 'Ektar 100' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(filmButton(page)).toContainText('Ektar 100');
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+});
+
+test.describe('Handy quer', () => {
+  test.use({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, hasTouch: true });
+
+  test('Foto links über die volle Höhe, Regler rechts, nichts scrollt die Seite', async ({ page }) => {
+    await page.goto('/');
+    await openDng(page, 1600, 1200);
+    await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+    const photo = (await page.locator('.stage').boundingBox())!;
+    const panel = (await page.locator('aside').boundingBox())!;
+    expect(photo.height).toBeGreaterThan(370);
+    expect(panel.x).toBeGreaterThanOrEqual(photo.x + photo.width - 1);
+    const overflow = await page.evaluate(() => [
+      document.documentElement.scrollWidth - window.innerWidth,
+      document.documentElement.scrollHeight - window.innerHeight,
+    ]);
+    expect(overflow[0]).toBeLessThanOrEqual(0);
+    expect(overflow[1]).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: 'test-results/quer.png' });
+  });
+});
+
+test('Läuft nach dem ersten Besuch ohne Netz', async ({ page, context }) => {
+  await page.goto('/');
+  // Warten, bis der Service Worker alles gespeichert hat und die Seite steuert.
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'RAW-Datei öffnen' })).toBeVisible();
+  await openDng(page, 1600, 1200);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  await chooseFilm(page, 'Kodachrome 64');
+  await expect(exportButton(page).filter({ visible: true })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await context.setOffline(false);
+});
+
+test('Manifest für den Home-Bildschirm', async ({ page }) => {
+  await page.goto('/');
+  const manifest = await page.evaluate(async () => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel=manifest]')!;
+    return (await fetch(link.href)).json();
+  });
+  expect(manifest.display).toBe('standalone');
+  expect(manifest.icons.map((i: { sizes: string }) => i.sizes)).toContain('512x512');
+  const icon = await page.request.get('/apple-touch-icon.png');
+  expect(icon.ok()).toBe(true);
 });

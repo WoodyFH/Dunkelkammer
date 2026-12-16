@@ -8,7 +8,8 @@ export type Tap = (typeof TAPS)[number];
 export type ReferenceCase = Record<Tap | 'input', number[]> & {
   name: string;
   film: string;
-  paper: string;
+  /** null bei Diafilm, dann fehlen die Abzugsstufen. */
+  paper: string | null;
   outputColorSpace: 'sRGB' | 'Display P3';
   exposureEv: number;
 };
@@ -58,7 +59,7 @@ export function compare(test: ReferenceCase, actual: Record<Tap, ArrayLike<numbe
   const maxError = {} as Record<Tap, number>;
   for (const tap of TAPS) {
     let worst = 0;
-    test[tap].forEach((expected, i) => {
+    test[tap]?.forEach((expected, i) => {
       worst = Math.max(worst, Math.abs(actual[tap][i]! - expected));
     });
     maxError[tap] = worst;

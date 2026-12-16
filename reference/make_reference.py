@@ -8,13 +8,14 @@ laufen.
 
 from __future__ import annotations
 
+import importlib.resources
 import json
 from pathlib import Path
 
 import colour
 import numpy as np
 
-from spektrafilm import digest_params, init_params
+from spektrafilm import digest_params, init_params, load_profile
 from spektrafilm.runtime.pipeline import SimulationPipeline
 from spektrafilm.utils.autoexposure import measure_autoexposure_ev
 from spektrafilm.runtime.services import ResizingService
@@ -72,11 +73,12 @@ def exposure_pattern() -> np.ndarray:
     return np.repeat(value[:, :, None], 3, axis=2)
 
 
-def grain_statistics(film: str, paper: str) -> list:
+def grain_statistics(film: str, paper: str | None) -> list:
     """Mittelwert und Streuung je Dichtestufe, mit Korn und räumlichen Effekten."""
     results = []
     for ev in [-3.0, -1.0, 0.0, 1.0, 2.0, 4.0]:
-        params = init_params(film, paper)
+        params = init_params(film, paper or "kodak_portra_endura")
+        params.io.scan_film = paper is None
         params.io.input_color_space = INPUT_SPACE
         params.io.output_color_space = OUTPUT_SPACE
         params.camera.auto_exposure = False
@@ -105,12 +107,14 @@ def profile_of(array: np.ndarray, radii: list[int]) -> list:
     return [[round(float(v), 6) for v in array[center, center + r]] for r in radii]
 
 
-def run(name: str, image: np.ndarray, film: str, paper: str, *,
+def run(name: str, image: np.ndarray, film: str, paper: str | None, *,
         boost_ev: float = 0.0,
         spatial: bool, halation: tuple[str, str] | None = None,
         film_format_mm: float = 35.0, exposure_ev: float = 0.0,
         output_space: str = OUTPUT_SPACE) -> dict:
-    params = init_params(film, paper)
+    params = init_params(film, paper or "kodak_portra_endura")
+    direct = paper is None
+    params.io.scan_film = direct
     if halation:
         # Das Preset hängt an den Angaben im Profil.
         params.film.info.use, params.film.info.antihalation = halation
@@ -132,7 +136,8 @@ def run(name: str, image: np.ndarray, film: str, paper: str, *,
     image.astype("<f4").tofile(target / "input.f32")
     values = {"input": rounded(image)}
 
-    for tap in TAPS:
+    # Ein Dia hat keinen Abzug.
+    for tap in (["log_e_film", "cmy_film", "rgb_out"] if direct else TAPS):
         value = np.asarray(pipeline.process(image, collect=tap), dtype="<f4")
         value.tofile(target / f"{tap}.f32")
         shapes[tap] = list(value.shape)
@@ -199,6 +204,26 @@ def main() -> None:
         run("farbtafel_500t", color_chart(), *tungsten, spatial=False),
     ]
 
+    # Jeder Film auf seinem Papier (Dias direkt) und jedes weitere Papier.
+    done = {portra[0], tungsten[0]}
+    profiles = Path(importlib.resources.files("spektrafilm")) / "data" / "profiles"
+    for path in sorted(profiles.glob("*.json")):
+        info = load_profile(path.stem).info
+        if info.stage != "filming" or path.stem in done:
+            continue
+        cases += [
+            run(f"graukeil_{path.stem}", gray_wedge(), path.stem, info.target_print, spatial=False),
+            run(f"farbtafel_{path.stem}", color_chart(), path.stem, info.target_print, spatial=False),
+        ]
+    for film, paper in [
+        ("kodak_portra_400", "kodak_endura_premier"),
+        ("kodak_portra_400", "kodak_supra_endura"),
+        ("kodak_portra_400", "kodak_ultra_endura"),
+        ("kodak_portra_400", "kodak_ektacolor_edge"),
+        ("kodak_vision3_500t", "kodak_2393"),
+    ]:
+        cases.append(run(f"farbtafel_{film}_auf_{paper}", color_chart(), film, paper, spatial=False))
+
     radii = [0, 2, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 160, 320]
     night = []
     for name, stock, options in [
@@ -222,6 +247,7 @@ def main() -> None:
     grain = {
         "kodak_portra_400": grain_statistics(*portra),
         "kodak_vision3_500t": grain_statistics(*tungsten),
+        "fujifilm_velvia_100": grain_statistics("fujifilm_velvia_100", None),
     }
 
     FIXTURES.parent.mkdir(parents=True, exist_ok=True)

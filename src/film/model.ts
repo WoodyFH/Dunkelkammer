@@ -156,6 +156,16 @@ export function developPixel(setup: FilmSetup, r: number, g: number, b: number):
   const raw = filmRaw(setup, r, g, b);
   const logFilm = raw.map((v) => log10Safe(v * setup.exposureFactor)) as Triple;
   const cmyFilm = developFilm(setup, logFilm);
+  if (setup.direct) {
+    // Dia: ohne Abzug direkt gescannt.
+    return {
+      log_e_film: logFilm,
+      cmy_film: cmyFilm,
+      log_e_print: [0, 0, 0],
+      cmy_print: [0, 0, 0],
+      rgb_out: scan(setup, cmyFilm),
+    };
+  }
 
   const printRaw = throughDyes(cmyFilm, setup.filmSpectral, setup.paperLight);
   const logPrint = printRaw.map((v) =>
@@ -165,16 +175,20 @@ export function developPixel(setup: FilmSetup, r: number, g: number, b: number):
     curve(setup.printCurves, c, logPrint[c]!, setup.printLog),
   ) as Triple;
 
-  const xyz = throughDyes(cmyPrint, setup.paperSpectral, setup.scanLight).map(
-    (v) => 10 ** log10Safe(v),
-  ) as Triple;
-  const rgb = compressGamut(setup, multiply(setup.xyzToRgb, xyz));
-
   return {
     log_e_film: logFilm,
     cmy_film: cmyFilm,
     log_e_print: logPrint,
     cmy_print: cmyPrint,
-    rgb_out: rgb.map((v) => encodeSrgb(v)) as Triple,
+    rgb_out: scan(setup, cmyPrint),
   };
+}
+
+/** Das Farbmaterial (Abzug oder Dia) ansehen und in den Ausgabefarbraum bringen. */
+function scan(setup: FilmSetup, density: Triple): Triple {
+  const xyz = throughDyes(density, setup.paperSpectral, setup.scanLight).map(
+    (v) => 10 ** log10Safe(v),
+  ) as Triple;
+  const rgb = compressGamut(setup, multiply(setup.xyzToRgb, xyz));
+  return rgb.map((v) => encodeSrgb(v)) as Triple;
 }

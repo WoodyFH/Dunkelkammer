@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { Film } from '../film/films.ts';
 import type { Settings } from '../film/setup.ts';
 import { Slider } from './Slider.tsx';
 
@@ -13,14 +14,18 @@ const GROUPS = [
 type Group = (typeof GROUPS)[number]['id'];
 
 interface Props {
+  film: Film;
   settings: Settings;
   standard: Settings;
   onChange: (change: Partial<Settings>) => void;
 }
 
 /** Die fünf Regler. Am Handy einer zur Zeit, am Laptop alle. */
-export function Controls({ settings, standard, onChange }: Props) {
+export function Controls({ film, settings, standard, onChange }: Props) {
   const [active, setActive] = useState<Group>('exposure');
+  const slide = film.paper === null;
+  // Mit echten Push-Profilen gibt es nur ganze Stufen.
+  const real = film.push?.[settings.pushStops] !== undefined;
 
   return (
     <div className="controls">
@@ -42,7 +47,9 @@ export function Controls({ settings, standard, onChange }: Props) {
           value={settings.exposureEv}
           standard={standard.exposureEv}
           onChange={(exposureEv) => onChange({ exposureEv })}
-          note="Licht auf dem Film. Der Abzug gleicht die Helligkeit wieder aus."
+          note={
+            slide ? 'Mehr Licht macht das Dia heller.' : 'Der Abzug gleicht die Helligkeit aus.'
+          }
         />
       </div>
 
@@ -52,11 +59,12 @@ export function Controls({ settings, standard, onChange }: Props) {
           unit="Stufen"
           min={-1}
           max={2}
-          step={0.5}
+          step={film.push ? 1 : 0.5}
           value={settings.pushStops}
           standard={standard.pushStops}
+          approximate={!real && settings.pushStops !== 0}
           onChange={(pushStops) => onChange({ pushStops })}
-          note="Näherung, abgeleitet aus den Push-Profilen von Portra 800."
+          note={film.push ? 'Plus 1 und 2 aus den Push-Profilen.' : undefined}
         />
       </div>
 
@@ -64,6 +72,7 @@ export function Controls({ settings, standard, onChange }: Props) {
         <Slider
           label="Korn"
           unit="%"
+          approximate
           min={-2}
           max={2}
           step={0.1}
@@ -72,40 +81,42 @@ export function Controls({ settings, standard, onChange }: Props) {
           show={(v) => Math.round(100 * 2 ** v)}
           read={(shown) => Math.log2(Math.max(shown, 1) / 100)}
           onChange={(v) => onChange({ grainSize: 2 ** v })}
-          note="Kristallfläche, fein bis grob. Näherung, für alle Filme gleich."
         />
       </div>
 
       <div className="group" data-active={active === 'halation'}>
         <Slider
           label="Halation"
+          approximate
           min={0}
           max={100}
           step={1}
           value={settings.halation}
           standard={standard.halation}
           onChange={(halation) => onChange({ halation })}
-          note="0 volle Lichtschutzschicht, 100 ohne. Näherung."
         />
       </div>
 
       <div className="group" data-active={active === 'color'}>
+        {slide && <p className="note">Diafilm wird ohne Abzug gescannt.</p>}
         <Slider
-          label="Kühl bis warm"
+          label="Kühl/Warm"
           min={-50}
           max={50}
           step={1}
           value={settings.warm}
           standard={standard.warm}
+          disabled={slide}
           onChange={(warm) => onChange({ warm })}
         />
         <Slider
-          label="Grün bis magenta"
+          label="Grün/Magenta"
           min={-50}
           max={50}
           step={1}
           value={settings.tint}
           standard={standard.tint}
+          disabled={slide}
           onChange={(tint) => onChange({ tint })}
         />
       </div>

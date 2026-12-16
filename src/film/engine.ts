@@ -511,8 +511,9 @@ export class FilmEngine {
     const floats = new Float32Array(tileData);
     const ints = new Int32Array(tileData);
     const boost = boostCurve(options.boost, film.halation);
+    // Streulicht entsteht beim Betrachten eines Abzugs, nicht beim Dia.
     const viewing = setup.viewingWhite.map((v) =>
-      options.glare === false ? 0 : (v * film.glarePercent) / 100,
+      options.glare === false || setup.direct ? 0 : (v * film.glarePercent) / 100,
     );
     const fill = (
       origin: [number, number],

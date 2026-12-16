@@ -9,8 +9,8 @@ Geändert von: Projekt Dunkelkammer, https://github.com/WoodyFH/Dunkelkammer
 2026-12-16
 - Die Profile sind nicht unverändert übernommen. reference/export_data.py
   rechnet sie mit spektrafilms Funktionen in die Tabellen dieses Ordners um.
-- film/*.tc.f32: Tabelle der spektralen Rekonstruktion je Film, verrechnet mit
-  den Empfindlichkeiten des Films.
+- film/*.tc.f16: Tabelle der spektralen Rekonstruktion je Film, verrechnet mit
+  den Empfindlichkeiten des Films, in halber Genauigkeit.
 - film/*.json: Dichtekurven (auch auf Minimum 0 bezogen und vor den
   DIR-Kupplern), Kupplermatrix, spektrale Dichten, neutrale Filterwerte.
 - paper/*.json: Papierkurven aus dem angepassten Kurvenmodell, Empfindlichkeit
@@ -18,4 +18,6 @@ Geändert von: Projekt Dunkelkammer, https://github.com/WoodyFH/Dunkelkammer
 - film/*.json enthält außerdem die Kurven der Teilschichten, die Presets der
   Lichtschutzschicht und die Werte für Streuung, Kuppler-Diffusion, Korn,
   Streulicht und Schärfung aus spektrafilms Voreinstellungen.
+- Alle Filme und Papiere sind enthalten, neutrale Filterwerte je Papier.
+- Zahlen in den JSON-Dateien sind auf sieben gültige Stellen gekürzt.
 - Messwerte selbst wurden nicht verändert.

@@ -4,7 +4,9 @@ Eine Web-App, die RAW-Fotos wie analogen Film entwickelt. Belichtung, Entwicklun
 
 Ausprobieren: https://woodyfh.github.io/Dunkelkammer/
 
-Bisher gibt es Portra 400, Vision3 500T und 500T ohne Lichtschutz, mit Korn, Halation, fünf Reglern und Export als JPEG. Nötig ist ein Browser mit WebGPU, also aktuelles Chrome oder Edge oder Safari ab iOS 26.
+Alle Filme und Papiere aus spektrafilm, acht davon vorn in der Liste, mit Korn, Halation, fünf Reglern, Kontaktbogen und Export als JPEG. Nötig ist ein Browser mit WebGPU, also aktuelles Chrome oder Edge oder Safari ab iOS 26.
+
+Nach dem ersten Besuch läuft die App offline. Am iPhone legst du sie in Safari über Teilen und „Zum Home-Bildschirm“ ab.
 
 ## Starten
 

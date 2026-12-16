@@ -27,7 +27,8 @@ export function About() {
         <a href="https://github.com/colorhythm/libraw-wasm">libraw-wasm</a> (
         <a href={license('libraw-wasm-MIT.txt')}>MIT</a>). Die Oberfläche nutzt React (
         <a href={license('react-MIT.txt')}>MIT</a>) und typed-cstruct (
-        <a href={license('typed-cstruct.txt')}>MIT</a>).
+        <a href={license('typed-cstruct.txt')}>MIT</a>). Die Symbole stammen von Lucide (
+        <a href={license('lucide-ISC.txt')}>ISC</a>).
       </p>
     </details>
   );

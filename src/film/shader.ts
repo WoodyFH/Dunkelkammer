@@ -68,7 +68,7 @@ struct Params {
   coneInverse: mat3x3f,
   // Belichtungsfaktor, Anfang und Ende der Filmachse, 1 bei Diafilm
   film: vec4f,
-  // Abzugsfaktor, Anfang und Ende der Papierachse
+  // Abzugsfaktor, Anfang und Ende der Papierachse, 1 beim Direktscan eines Dias
   print: vec4f,
   densityMax: vec4f,
   // F_L, N_bb, Exponent c·z, Buntheitsbasis
@@ -297,10 +297,14 @@ fn developPixel(rgb: vec3f) -> Taps {
   var out: Taps;
   out.logFilm = log10Safe(filmRaw(rgb) * p.film.x);
   out.cmyFilm = densityAfterCouplers(out.logFilm - couplerCorrection(out.logFilm));
-  let printRaw = throughDyes(out.cmyFilm, FILMSPECTRAL, PAPERLIGHT);
-  out.logPrint = log10Safe(printRaw * p.print.x);
-  out.cmyPrint = curve(PRINTCURVES, out.logPrint, p.print.y, p.print.z);
-  let xyz = throughDyes(out.cmyPrint, PAPERSPECTRAL, SCANLIGHT) + 1e-10;
+  var scanned = out.cmyFilm;
+  if (p.print.w < 0.5) {
+    let printRaw = throughDyes(out.cmyFilm, FILMSPECTRAL, PAPERLIGHT);
+    out.logPrint = log10Safe(printRaw * p.print.x);
+    out.cmyPrint = curve(PRINTCURVES, out.logPrint, p.print.y, p.print.z);
+    scanned = out.cmyPrint;
+  }
+  let xyz = throughDyes(scanned, PAPERSPECTRAL, SCANLIGHT) + 1e-10;
   out.linear = compressGamut(p.xyzToRgb * xyz);
   return out;
 }
@@ -448,17 +452,20 @@ fn poisson(lambda: f32, u: vec2f) -> f32 {
   return max(floor(lambda + sqrt(lambda) * z + 0.5), 0.0);
 }
 
-// Dichte der drei Teilschichten eines Kanals bei gegebener Gesamtdichte.
+// Dichte der drei Teilschichten eines Kanals bei gegebener Gesamtdichte. Beim
+// Dia fallen die Kurven, dann wird mit umgekehrtem Vorzeichen gesucht.
 fn layerDensities(density: f32, channel: u32) -> vec3f {
+  let sign = select(1.0, -1.0, p.film.w > 0.5);
+  let x = sign * density;
   var lo = 0u;
   var hi = CURVESIZE - 1u;
   while (hi - lo > 1u) {
     let mid = (lo + hi) / 2u;
-    if (t[CURVESNORMALIZED + mid][channel] <= density) { lo = mid; } else { hi = mid; }
+    if (sign * t[CURVESNORMALIZED + mid][channel] <= x) { lo = mid; } else { hi = mid; }
   }
-  let below = t[CURVESNORMALIZED + lo][channel];
-  let above = t[CURVESNORMALIZED + hi][channel];
-  let f = select(0.0, clamp((density - below) / (above - below), 0.0, 1.0), above > below);
+  let below = sign * t[CURVESNORMALIZED + lo][channel];
+  let above = sign * t[CURVESNORMALIZED + hi][channel];
+  let f = select(0.0, clamp((x - below) / (above - below), 0.0, 1.0), above > below);
   var out = vec3f(0.0);
   for (var layer = 0u; layer < 3u; layer++) {
     out[layer] = mix(
@@ -502,11 +509,15 @@ fn tileGrain(@builtin(global_invocation_id) id: vec3u) {
 
 // ---- Abzug und Scan -------------------------------------------------------
 
+// Abzug und Scan. Ein Dia wird ohne Abzug gescannt.
 fn printAndScan(cmyFilm: vec3f) -> vec3f {
-  let printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
-  let logPrint = log10Safe(printRaw * p.print.x);
-  let cmyPrint = curve(PRINTCURVES, logPrint, p.print.y, p.print.z);
-  let xyz = throughDyes(cmyPrint, PAPERSPECTRAL, SCANLIGHT) + 1e-10 + tile.glare.rgb;
+  var scanned = cmyFilm;
+  if (p.print.w < 0.5) {
+    let printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
+    let logPrint = log10Safe(printRaw * p.print.x);
+    scanned = curve(PRINTCURVES, logPrint, p.print.y, p.print.z);
+  }
+  let xyz = throughDyes(scanned, PAPERSPECTRAL, SCANLIGHT) + 1e-10 + tile.glare.rgb;
   return compressGamut(p.xyzToRgb * xyz);
 }
 

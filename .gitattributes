@@ -1,0 +1,4 @@
+# Binärdateien nie anfassen, auch nicht ihre Zeilenenden.
+*.f16 binary
+*.f32 binary
+*.png binary

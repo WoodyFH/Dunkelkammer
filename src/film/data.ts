@@ -26,7 +26,11 @@ export interface FilmData {
   couplerMatrix: Matrix;
   channelDensity: Value[][];
   baseDensity: Value[];
-  neutralFiltersCmy: Triple;
+  /** Neutrale Filterwerte (CC) je Papier. Bei Diafilm leer. */
+  neutralFilters: Record<string, Triple>;
+  /** Für den Direktscan eines Dias. */
+  viewingIlluminant: number[];
+  xyzToOutput: Record<DisplaySpace, Matrix>;
   /** [Stützstelle][Teilschicht][Farbschicht] */
   densityCurvesLayers: Value[][][];
   antihalation: HalationPreset;
@@ -92,7 +96,8 @@ export interface CommonData {
 export interface StockData {
   common: CommonData;
   film: FilmData;
-  paper: PaperData;
+  /** null bei Diafilm, er wird ohne Abzug gescannt. */
+  paper: PaperData | null;
   tcLut: Float32Array;
   /** Größtes darstellbares Cp je Helligkeit und Farbton. */
   maxChroma: Float32Array;
@@ -100,23 +105,27 @@ export interface StockData {
 
 export type ReadFile = (path: string) => Promise<ArrayBuffer>;
 
-/** Lädt alles für einen Film und sein Papier. `read` bekommt Pfade unter data/. */
+/**
+ * Lädt alles für einen Film und sein Papier (null bei Diafilm). `read` bekommt
+ * Pfade unter data/.
+ */
 export async function loadStock(
   read: ReadFile,
   film: string,
-  paper: string,
+  paper: string | null,
   space: DisplaySpace,
 ): Promise<StockData> {
   const json = async <T>(path: string): Promise<T> =>
     JSON.parse(new TextDecoder().decode(await read(path))) as T;
   const floats = async (path: string) => new Float32Array(await read(path));
 
-  const [common, filmData, paperData, tcLut, maxChroma] = await Promise.all([
+  const [common, filmData, paperData, halves, maxChroma] = await Promise.all([
     json<CommonData>('common.json'),
     json<FilmData>(`film/${film}.json`),
-    json<PaperData>(`paper/${paper}.json`),
-    floats(`film/${film}.tc.f32`),
+    paper === null ? null : json<PaperData>(`paper/${paper}.json`),
+    read(`film/${film}.tc.f16`),
     floats(`cmax-${space}.f32`),
   ]);
+  const tcLut = Float32Array.from(new Float16Array(halves));
   return { common, film: filmData, paper: paperData, tcLut, maxChroma };
 }

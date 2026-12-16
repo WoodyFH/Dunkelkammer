@@ -32,6 +32,7 @@ describe('Filmmodell gegen spektrafilm', () => {
   it.each(reference.cases)('$name', async (test) => {
     const space = spaceOf(test);
     const data = await loadStock(read, test.film, test.paper, space);
+    // Die Diafälle haben keinen Abzug, ihre Stufen bleiben bei 0.
     const setup = prepare(data, space, { ...NEUTRAL_SETTINGS, exposureEv: test.exposureEv });
 
     const actual = Object.fromEntries(TAPS.map((tap) => [tap, [] as number[]])) as Record<

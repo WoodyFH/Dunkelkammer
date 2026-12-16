@@ -10,7 +10,7 @@ import type { FilmSetup } from '../film/setup.ts';
 import { buildMips, createImageTexture, writeImage } from '../film/texture.ts';
 import { vignetteGain, type Vignette } from '../raw/dng.ts';
 import type { LinearImage } from '../raw/types.ts';
-import { exportJpeg } from './exportJpeg.ts';
+import { exportJpeg, readStrips } from './exportJpeg.ts';
 import { origin, type Size, type View } from './viewport.ts';
 
 const SHADER = /* wgsl */ `
@@ -47,6 +47,8 @@ fn encode(c: vec3f) -> vec3f {
 
 /** Längste Kante der Vorschau, höchstens. */
 const PREVIEW_EDGE = 1600;
+/** Längste Kante eines Bilds im Kontaktbogen, höchstens. */
+const SHEET_EDGE = 520;
 /** Kleinbild: lange Kante 36 mm, hier wie in spektrafilm 35 mm. */
 const FILM_LONG_UM = 35_000;
 
@@ -85,6 +87,11 @@ export interface Look {
 }
 
 export type Stage = 'preview' | 'full';
+
+export interface SheetRequest {
+  items: { id: string; look: Look }[];
+  onImage: (id: string, image: ImageData) => void;
+}
 
 export interface RendererEvents {
   /** Eine Rechnung beginnt, oder alles ist fertig (null). */
@@ -127,6 +134,7 @@ export class Renderer {
   /** Seit Beginn der laufenden Runde ist etwas Neues gekommen. */
   private again = false;
   private destroyed = false;
+  private sheet: (SheetRequest & { done: () => void; fail: (error: Error) => void }) | null = null;
   /** Während des Exports wird nichts gerechnet, sonst änderte sich das Bild unter ihm. */
   private locked = false;
 
@@ -220,6 +228,10 @@ export class Renderer {
         await this.load();
         continue;
       }
+      if (this.sheet) {
+        await this.developSheet();
+        continue;
+      }
       if (!this.input || !this.look) return;
       const look = this.look;
       const { setup, boost } = look;
@@ -274,6 +286,60 @@ export class Renderer {
       }
       if (this.destroyed) return;
       this.events.onRendered(stale ? 'preview' : 'full', performance.now() - start, look);
+    }
+  }
+
+  /** Dasselbe Bild klein auf mehreren Filmen. */
+  contactSheet(request: SheetRequest): Promise<void> {
+    return new Promise((done, fail) => {
+      this.sheet = { ...request, done, fail };
+      this.abort?.abort();
+      this.start();
+    });
+  }
+
+  private async developSheet() {
+    const sheet = this.sheet!;
+    if (!this.input) {
+      this.sheet = null;
+      sheet.fail(new Error('Noch ist kein Bild geladen.'));
+      return;
+    }
+    const source = this.input.texture;
+    let level = 0;
+    while (Math.max(source.width, source.height) >> level > SHEET_EDGE) level++;
+    const texture = createImageTexture(
+      this.device,
+      Math.max(1, source.width >> level),
+      Math.max(1, source.height >> level),
+      GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
+    );
+    try {
+      for (const { id, look } of sheet.items) {
+        // Abgebrochen, weil der Bogen geschlossen oder ein neuer verlangt wurde.
+        if (this.destroyed || this.sheet !== sheet) break;
+        if (this.engine) this.engine.update(look.setup);
+        else this.engine = await FilmEngine.create(this.device, look.setup);
+        await this.checked(() =>
+          this.engine!.render({
+            source,
+            level,
+            sourcePixelUm: FILM_LONG_UM / Math.max(source.width, source.height),
+            fullPixelUm: FILM_LONG_UM / Math.max(this.fullSize.width, this.fullSize.height),
+            target: texture,
+            boost: look.boost,
+            grain: true,
+            glare: true,
+          }),
+        );
+        await readStrips(this.device, texture, this.space, (image) => sheet.onImage(id, image));
+      }
+      sheet.done();
+    } catch (error) {
+      sheet.fail(error as Error);
+    } finally {
+      texture.destroy();
+      if (this.sheet === sheet) this.sheet = null;
     }
   }
 
@@ -408,6 +474,10 @@ export class Renderer {
       this.locked = false;
       this.start();
     }
+  }
+
+  closeContactSheet() {
+    this.sheet = null;
   }
 
   destroy() {

@@ -99,6 +99,8 @@ export interface FilmSetup {
   /** Je Wellenlänge: Betrachtungslicht mal Normalbeobachter, auf Y = 1 normiert. */
   scanLight: Float64Array;
   xyzToRgb: Matrix;
+  /** Dia: ohne Abzug direkt gescannt. */
+  direct: boolean;
   /** XYZ des Betrachtungslichts, für das Streulicht auf dem Abzug. */
   viewingWhite: Triple;
   output: OutputData;
@@ -135,38 +137,55 @@ function halationAt(film: FilmData, value: number) {
   };
 }
 
-export function prepare(data: StockData, space: DisplaySpace, settings: Settings): FilmSetup {
-  const { common, film, paper } = data;
-  const filmSide = spectral(film.channelDensity, film.baseDensity);
-  const paperSide = spectral(paper.channelDensity, paper.baseDensity);
-  // Push ist Unterbelichtung, die der Abzug wie jede Belichtung ausgleicht.
-  const filmEv = settings.exposureEv - settings.pushStops;
+export interface Options {
+  /** Die Daten stammen aus einem echten Push-Profil, ohne Gamma-Näherung. */
+  pushProfile?: boolean;
+}
 
-  // Licht des Vergrößerers hinter den Farbfiltern (Kodak-CC, 100 = Dichte 1).
-  // Mehr Gelb macht den Abzug kühler, mehr Magenta grüner.
-  const [c, m, y] = film.neutralFiltersCmy;
-  const transmittance = [c, m - settings.tint, y - settings.warm].map((cc) => 10 ** (-cc / 100));
+export function prepare(
+  data: StockData,
+  space: DisplaySpace,
+  settings: Settings,
+  options: Options = {},
+): FilmSetup {
+  const { common, film, paper } = data;
+  const direct = paper === null;
+  const filmSide = spectral(film.channelDensity, film.baseDensity);
+  // Gescannt wird der Abzug, beim Dia der Film selbst.
+  const scanned = paper ?? film;
+  const scanSide = spectral(scanned.channelDensity, scanned.baseDensity);
+  // Push ist Unterbelichtung, die der Abzug wie jede Belichtung ausgleicht. Beim
+  // Dia gleicht das längere Entwickeln selbst aus, deshalb ändert sich dort nur
+  // die Steilheit (Näherung).
+  const filmEv = settings.exposureEv - (direct ? 0 : settings.pushStops);
+
   const paperLight = new Float64Array(WAVELENGTHS * 3);
-  for (let l = 0; l < WAVELENGTHS; l++) {
-    if (!filmSide.valid[l]) continue;
-    let light = common.enlargerIlluminant[l]!;
-    for (let i = 0; i < 3; i++) {
-      light *= 1 - (1 - common.dichroicFilters[l]![i]!) * (1 - transmittance[i]!);
+  if (paper) {
+    // Licht des Vergrößerers hinter den Farbfiltern (Kodak-CC, 100 = Dichte 1).
+    // Mehr Gelb macht den Abzug kühler, mehr Magenta grüner.
+    const [c, m, y] = film.neutralFilters[paper.stock]!;
+    const transmittance = [c, m - settings.tint, y - settings.warm].map((cc) => 10 ** (-cc / 100));
+    for (let l = 0; l < WAVELENGTHS; l++) {
+      if (!filmSide.valid[l]) continue;
+      let light = common.enlargerIlluminant[l]!;
+      for (let i = 0; i < 3; i++) {
+        light *= 1 - (1 - common.dichroicFilters[l]![i]!) * (1 - transmittance[i]!);
+      }
+      for (let k = 0; k < 3; k++) paperLight[l * 3 + k] = light * paper.sensitivity[l]![k]!;
     }
-    for (let k = 0; k < 3; k++) paperLight[l * 3 + k] = light * paper.sensitivity[l]![k]!;
   }
 
   const scanLight = new Float64Array(WAVELENGTHS * 3);
   let normalization = 0;
   for (let l = 0; l < WAVELENGTHS; l++) {
-    normalization += paper.viewingIlluminant[l]! * common.cmfs[l]![1]!;
+    normalization += scanned.viewingIlluminant[l]! * common.cmfs[l]![1]!;
   }
   const viewingWhite: Triple = [0, 0, 0];
   for (let l = 0; l < WAVELENGTHS; l++) {
     for (let k = 0; k < 3; k++) {
-      const value = (paper.viewingIlluminant[l]! * common.cmfs[l]![k]!) / normalization;
+      const value = (scanned.viewingIlluminant[l]! * common.cmfs[l]![k]!) / normalization;
       viewingWhite[k]! += value;
-      if (paperSide.valid[l]) scanLight[l * 3 + k] = value;
+      if (scanSide.valid[l]) scanLight[l * 3 + k] = value;
     }
   }
 
@@ -182,7 +201,8 @@ export function prepare(data: StockData, space: DisplaySpace, settings: Settings
     tcLut: data.tcLut,
     // Die Automatik skaliert das Bild selbst, der Abzug kompensiert sie nicht.
     exposureFactor: 2 ** (filmEv + settings.autoExposureEv),
-    gamma: pushGamma(settings.pushStops),
+    gamma: options.pushProfile ? 1 : pushGamma(settings.pushStops),
+    direct,
     filmLog: film.logExposure,
     curvesNormalized,
     curvesBeforeCouplers: flat(film.densityCurvesBeforeCouplers),
@@ -193,11 +213,11 @@ export function prepare(data: StockData, space: DisplaySpace, settings: Settings
     filmSpectral: filmSide.values,
     paperLight,
     printFactor: 1,
-    printLog: paper.logExposure,
-    printCurves: flat(paper.densityCurves),
-    paperSpectral: paperSide.values,
+    printLog: paper?.logExposure ?? [0, 1],
+    printCurves: paper ? flat(paper.densityCurves) : new Float64Array(256 * 3),
+    paperSpectral: scanSide.values,
     scanLight,
-    xyzToRgb: paper.xyzToOutput[space],
+    xyzToRgb: scanned.xyzToOutput[space],
     viewingWhite,
     output: common.output[space],
     maxChroma: data.maxChroma,
@@ -211,7 +231,7 @@ export function prepare(data: StockData, space: DisplaySpace, settings: Settings
     halation: halationAt(film, settings.halation),
     grainSize: settings.grainSize,
   };
-  setup.printFactor = midgrayFactor(setup, flat(film.densityCurves), filmEv);
+  if (paper) setup.printFactor = midgrayFactor(setup, flat(film.densityCurves), filmEv);
   return setup;
 }
 

@@ -16,16 +16,17 @@ function encodeTable(): Float32Array {
   return table;
 }
 
-export async function exportJpeg(
+/**
+ * Liest eine rgba16float-Textur in Streifen zurück und liefert sie fertig
+ * kodiert. So bleibt der Zwischenspeicher auch bei 16 MP klein.
+ */
+export async function readStrips(
   device: GPUDevice,
   texture: GPUTexture,
   space: DisplaySpace,
-): Promise<Blob> {
+  strip: (image: ImageData, top: number) => void,
+): Promise<void> {
   const { width, height } = texture;
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext('2d', { colorSpace: space });
-  if (!context) throw new Error('Der Browser kann so große Bilder nicht speichern.');
-
   const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
   const buffer = device.createBuffer({
     size: bytesPerRow * STRIP,
@@ -63,10 +64,21 @@ export async function exportJpeg(
         }
       }
       buffer.unmap();
-      context.putImageData(image, 0, top);
+      strip(image, top);
     }
   } finally {
     buffer.destroy();
   }
+}
+
+export async function exportJpeg(
+  device: GPUDevice,
+  texture: GPUTexture,
+  space: DisplaySpace,
+): Promise<Blob> {
+  const canvas = new OffscreenCanvas(texture.width, texture.height);
+  const context = canvas.getContext('2d', { colorSpace: space });
+  if (!context) throw new Error('Der Browser kann so große Bilder nicht speichern.');
+  await readStrips(device, texture, space, (image, top) => context.putImageData(image, 0, top));
   return canvas.convertToBlob({ type: 'image/jpeg', quality: QUALITY });
 }
