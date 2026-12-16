@@ -4,6 +4,7 @@
  * volle Auflösung erst, wenn sie gebraucht wird. Neue Reglerwerte brechen eine
  * laufende Rechnung in voller Auflösung ab.
  */
+import { multiply, type Framing } from '../film/geometry.ts';
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
 import { FilmEngine, type Boost } from '../film/engine.ts';
 import type { FilmSetup } from '../film/setup.ts';
@@ -19,6 +20,8 @@ struct Uniforms {
   imageSize: vec2f,
   scale: f32,
   toDisplay: mat3x3f,
+  // Bildkoordinaten zu Texturkoordinaten, beim Neutralen mit dem Ausschnitt
+  map: mat3x3f,
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -36,9 +39,12 @@ fn encode(c: vec3f) -> vec3f {
 }
 
 @fragment fn show(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let uv = (u.origin + position.xy / u.scale) / u.imageSize;
+  let at = u.origin + position.xy / u.scale;
+  let q = u.map * vec3f(at, 1.0);
+  let uv = q.xy / q.z;
   let linear = textureSample(image, samp, uv).rgb;
-  if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+  if (any(at < vec2f(0.0)) || any(at > u.imageSize)
+    || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
     return vec4f(0.0);
   }
   return vec4f(encode(clamp(u.toDisplay * linear, vec3f(0.0), vec3f(1.0))), 1.0);
@@ -83,6 +89,17 @@ export interface Picture {
 export interface Look {
   setup: FilmSetup;
   boost: Boost;
+  /** Ausschnitt und Entzerrung. */
+  framing: Framing;
+  /** Ohne Film entwickeln. */
+  off?: boolean;
+}
+
+/** Mittelwert einer kleinen Fläche der linearen Daten. */
+export interface Sample {
+  rgb: [number, number, number];
+  /** Die Stelle ist im RAW ausgebrannt. */
+  blown: boolean;
 }
 
 export type Stage = 'preview' | 'full';
@@ -104,6 +121,8 @@ interface Layer {
   texture: GPUTexture;
   bindGroup: GPUBindGroup;
   uniforms: GPUBuffer;
+  /** Mit welchem Ausschnitt gerechnet wurde. */
+  framing?: Framing;
 }
 
 const OUT_OF_MEMORY =
@@ -120,6 +139,7 @@ export class Renderer {
   private preview: Layer | null = null;
   private full: Layer | null = null;
 
+  private gain: ((x: number, y: number) => number) | null = null;
   private pendingPicture: { picture: Picture; size: Size } | null = null;
   private look: Look | null = null;
   private fullSize: Size = { width: 1, height: 1 };
@@ -247,10 +267,11 @@ export class Renderer {
       if (this.engine) this.engine.update(setup);
       else this.engine = await FilmEngine.create(this.device, setup);
 
-      const level = stale ? previewLevel(source) : 0;
+      const frame = this.frameOf(look, source);
+      const level = stale ? previewLevel(frame ?? source) : 0;
       // Passt die vorhandene Textur nicht, wird in eine neue gerechnet und erst
       // danach getauscht. So bleibt das alte Bild bis dahin sichtbar.
-      const layer = this.target(stale ? this.preview : this.full, source, level);
+      const layer = this.target(stale ? this.preview : this.full, frame ?? source, level);
       this.abort = new AbortController();
       try {
         await this.checked(() =>
@@ -261,6 +282,8 @@ export class Renderer {
             fullPixelUm,
             target: layer.texture,
             boost,
+            frame,
+            filmOff: look.off,
             grain: true,
             glare: true,
             // Die Vorschau läuft immer zu Ende, sonst sieht man beim Ziehen nichts.
@@ -274,6 +297,7 @@ export class Renderer {
       }
       buildMips(this.device, layer.texture);
       await this.device.queue.onSubmittedWorkDone();
+      layer.framing = look.framing;
       if (stale) {
         if (this.preview !== layer) this.release(this.preview);
         this.preview = layer;
@@ -305,12 +329,15 @@ export class Renderer {
       return;
     }
     const source = this.input.texture;
+    // Alle Einträge zeigen denselben Ausschnitt.
+    const frame = sheet.items[0] && this.frameOf(sheet.items[0].look, source);
+    const size = frame ?? source;
     let level = 0;
-    while (Math.max(source.width, source.height) >> level > SHEET_EDGE) level++;
+    while (Math.max(size.width, size.height) >> level > SHEET_EDGE) level++;
     const texture = createImageTexture(
       this.device,
-      Math.max(1, source.width >> level),
-      Math.max(1, source.height >> level),
+      Math.max(1, size.width >> level),
+      Math.max(1, size.height >> level),
       GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
     );
     try {
@@ -327,11 +354,17 @@ export class Renderer {
             fullPixelUm: look.setup.longUm / Math.max(this.fullSize.width, this.fullSize.height),
             target: texture,
             boost: look.boost,
+            frame,
             grain: true,
             glare: true,
           }),
         );
-        await readStrips(this.device, texture, this.space, (image) => sheet.onImage(id, image));
+        // Gelesen wird in Streifen, gezeigt das ganze Bild.
+        const whole = new ImageData(texture.width, texture.height, { colorSpace: this.space });
+        await readStrips(this.device, texture, this.space, (image, top) =>
+          whole.data.set(image.data, top * texture.width * 4),
+        );
+        sheet.onImage(id, whole);
       }
       sheet.done();
     } catch (error) {
@@ -375,16 +408,75 @@ export class Renderer {
         this.device,
         image.width,
         image.height,
-        GPUTextureUsage.COPY_DST,
+        GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
       );
       const gain = vignette && vignetteGain(vignette, image.width, image.height);
+      this.gain = gain;
       writeImage(this.device, texture, image.data, 1 / 65535, gain);
       buildMips(this.device, texture);
       this.input = this.layer(texture);
     });
   }
 
-  private target(existing: Layer | null, source: GPUTexture, level: number): Layer {
+  /** Der Ausschnitt in Pixeln der Eingabetextur, die auch halb so groß sein kann. */
+  private frameOf({ framing }: Look, source: GPUTexture) {
+    if (framing.identity) return undefined;
+    const s = source.width / this.fullSize.width;
+    const m = framing.toSource;
+    return {
+      width: Math.max(1, Math.round(framing.width * s)),
+      height: Math.max(1, Math.round(framing.height * s)),
+      // Eingabe- und Ergebnispixel sind um denselben Faktor kleiner.
+      toSource: [m[0], m[1], m[2] * s, m[3], m[4], m[5] * s, m[6] / s, m[7] / s, m[8]],
+    };
+  }
+
+  /**
+   * Mittelwert um einen Bildpunkt (Pixel der vollen Auflösung), aus den
+   * linearen Daten auf der Grafikkarte.
+   */
+  async sample(x: number, y: number): Promise<Sample> {
+    if (!this.input) throw new Error('Noch ist kein Bild geladen.');
+    const texture = this.input.texture;
+    const s = texture.width / this.fullSize.width;
+    const side = Math.max(4, Math.round(Math.max(texture.width, texture.height) * 0.008));
+    const clamp = (v: number, max: number) => Math.min(Math.max(Math.round(v), 0), max);
+    const left = clamp(x * s - side / 2, texture.width - side);
+    const top = clamp(y * s - side / 2, texture.height - side);
+    const bytesPerRow = Math.ceil((side * 8) / 256) * 256;
+    const buffer = this.device.createBuffer({
+      size: bytesPerRow * side,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    const encoder = this.device.createCommandEncoder();
+    encoder.copyTextureToBuffer(
+      { texture, origin: [left, top] },
+      { buffer, bytesPerRow },
+      [side, side],
+    );
+    this.device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const values = new Float16Array(buffer.getMappedRange());
+    const sum: [number, number, number] = [0, 0, 0];
+    let blown = 0;
+    for (let row = 0; row < side; row++) {
+      for (let column = 0; column < side; column++) {
+        const at = (row * bytesPerRow) / 2 + column * 4;
+        const gain = this.gain?.(left + column, top + row) ?? 1;
+        let max = 0;
+        for (let c = 0; c < 3; c++) {
+          sum[c]! += values[at + c]!;
+          max = Math.max(max, values[at + c]! / gain);
+        }
+        if (max >= 0.999) blown++;
+      }
+    }
+    buffer.destroy();
+    const n = side * side;
+    return { rgb: [sum[0] / n, sum[1] / n, sum[2] / n], blown: blown > n / 2 };
+  }
+
+  private target(existing: Layer | null, source: { width: number; height: number }, level: number): Layer {
     const width = Math.max(1, source.width >> level);
     const height = Math.max(1, source.height >> level);
     if (existing?.texture.width === width && existing.texture.height === height) return existing;
@@ -400,7 +492,7 @@ export class Renderer {
 
   private layer(texture: GPUTexture): Layer {
     const uniforms = this.device.createBuffer({
-      size: 80,
+      size: 128,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const bindGroup = this.device.createBindGroup({
@@ -428,7 +520,7 @@ export class Renderer {
    * Zeichnet den Ausschnitt. `size` ist die Bildgröße in voller Auflösung, die
    * Textur darf kleiner sein (Vorschau).
    */
-  draw(view: View, size: Size, show: Show) {
+  draw(view: View, size: Size, show: Show, framing: Framing) {
     // Liegt die volle Auflösung vor, zeigt sie jede Zoomstufe, mit demselben
     // Korn wie im Export.
     const film = this.fullReady ? this.full : this.preview;
@@ -437,11 +529,25 @@ export class Renderer {
     const surface = this.context.canvas;
     const corner = origin(view, surface);
     // Uniforms: Ecke, Bildgröße, Maßstab, dann die Matrix ab Float 8.
-    const data = new Float32Array(20);
+    const data = new Float32Array(32);
     data.set([corner.x, corner.y, size.width, size.height, view.scale]);
     const m = this.toDisplay[show];
     for (let column = 0; column < 3; column++) {
       for (let row = 0; row < 3; row++) data[8 + column * 4 + row] = m[row * 3 + column]!;
+    }
+    // Vom gezeigten Punkt zum Bild und von dort in die Textur: ungeschnitten
+    // beim Neutralen, sonst mit dem Ausschnitt, mit dem gerechnet wurde.
+    const own = show === 'neutral' ? undefined : layer.framing;
+    const t = own ? multiply(own.fromSource, framing.toSource) : framing.toSource;
+    const width = own?.width ?? this.fullSize.width;
+    const height = own?.height ?? this.fullSize.height;
+    const map = [
+      t[0] / width, t[1] / width, t[2] / width,
+      t[3] / height, t[4] / height, t[5] / height,
+      t[6], t[7], t[8],
+    ];
+    for (let column = 0; column < 3; column++) {
+      for (let row = 0; row < 3; row++) data[20 + column * 4 + row] = map[row * 3 + column]!;
     }
     this.device.queue.writeBuffer(layer.uniforms, 0, data);
 

@@ -6,8 +6,10 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type ReactNode,
   type Ref,
 } from 'react';
+import type { Framing, Point } from '../film/geometry.ts';
 import type { DisplaySpace } from '../color/spaces.ts';
 import { Eye, Maximize, Minimize2 } from 'lucide-react';
 import {
@@ -15,17 +17,20 @@ import {
   Renderer,
   type Look,
   type Picture,
+  type Sample,
   type SheetRequest,
   type Show,
   type Stage,
 } from './renderer.ts';
-import { clampView, fitScale, fitView, panBy, zoomAt, type Size, type View } from './viewport.ts';
+import { clampView, fitScale, fitView, origin, panBy, zoomAt, type Size, type View } from './viewport.ts';
 
 export interface PhotoControls {
   /** JPEG in voller Auflösung, erst wenn diese gerechnet ist. */
   exportJpeg: () => Promise<Blob>;
   contactSheet: (request: SheetRequest) => Promise<void>;
   closeContactSheet: () => void;
+  /** Mittelwert um einen Punkt des ungeschnittenen Bilds. */
+  sample: (x: number, y: number) => Promise<Sample>;
 }
 
 interface Props {
@@ -36,6 +41,16 @@ interface Props {
   wantFull: boolean;
   /** Bildgröße in voller Auflösung. */
   full: Size;
+  /** Größe des Ausschnitts, er wird angezeigt. */
+  frame: Size;
+  /** Die Umrechnung zu dieser Größe, auch bevor neu gerechnet ist. */
+  framing: Framing;
+  /** Liegt über dem Foto: Anfasser und Marken. */
+  overlay?: (toScreen: (point: Point) => Point, scale: number) => ReactNode;
+  /** Beim Zuschneiden bleibt das ganze Bild eingepasst. */
+  fixed?: boolean;
+  /** Antippen wählt eine Stelle, in Koordinaten des Ausschnitts. */
+  onPick?: (point: Point) => void;
   space: DisplaySpace;
   label: string;
   controls: Ref<PhotoControls>;
@@ -68,22 +83,31 @@ export function PhotoView(props: Props) {
   const [ready, setReady] = useState(false);
   const [neutral, setNeutral] = useState(false);
   const [zoom, setZoom] = useState({ percent: 0, fitted: true, full: false });
+  // Für die Überlagerung, sie muss Zoom und Größe folgen.
+  const [placed, setPlaced] = useState<{ view: View; width: number; height: number; css: number }>();
   const fitted = useRef(true);
   // Die Ereignisse des Renderers sollen immer die neuesten Funktionen treffen.
   const latest = useRef(props);
   latest.current = props;
 
-  const { width, height } = full;
+  const { width, height } = props.frame;
+  const { width: fullWidth, height: fullHeight } = full;
 
   const surface = (): Size => canvas.current ?? { width: 1, height: 1 };
 
   const redraw = useCallback(() => {
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
-      const { full } = latest.current;
-      if (view.current) renderer.current?.draw(view.current, full, show.current);
+      const { frame: size, framing } = latest.current;
+      if (view.current) renderer.current?.draw(view.current, size, show.current, framing);
     });
   }, []);
+
+  // Beim Ausrichten füllt der Ausschnitt immer die Fläche, auch über 100 %, so
+  // wirkt ein kleinerer Rahmen wie Heranzoomen.
+  const fitFrame = (size: Size, element: Size) =>
+    fitView(size, element, latest.current.fixed ? Infinity : undefined);
+  const wasFixed = useRef(false);
 
   /** Übernimmt einen neuen Ausschnitt und zeichnet im nächsten Frame. */
   const apply = useCallback(
@@ -91,13 +115,20 @@ export function PhotoView(props: Props) {
       const size = { width, height };
       view.current = next;
       const fit = fitScale(size, surface());
-      fitted.current = next.scale <= fit * 1.001;
+      fitted.current = latest.current.fixed === true || next.scale <= fit * 1.001;
       setZoom({
         percent: Math.round(next.scale * 100),
         fitted: fitted.current,
         full: next.scale >= 0.999,
       });
       onScale(next.scale);
+      const element = canvas.current!;
+      setPlaced({
+        view: next,
+        width: element.width,
+        height: element.height,
+        css: element.clientWidth / Math.max(1, element.width),
+      });
       redraw();
     },
     [width, height, onScale, redraw],
@@ -150,6 +181,10 @@ export function PhotoView(props: Props) {
         return renderer.current.contactSheet(request);
       },
       closeContactSheet: () => renderer.current?.closeContactSheet(),
+      sample: (x, y) => {
+        if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
+        return renderer.current.sample(x, y);
+      },
     }),
     [],
   );
@@ -160,14 +195,22 @@ export function PhotoView(props: Props) {
 
   useEffect(() => {
     if (!ready || !picture) return;
-    renderer.current!.setPicture(picture, { width, height });
-    if (!view.current) apply(fitView({ width, height }, surface()));
+    renderer.current!.setPicture(picture, { width: fullWidth, height: fullHeight });
+    if (!view.current) apply(fitView(latest.current.frame, surface()));
     latest.current.onLoaded();
-  }, [ready, picture, width, height, apply]);
+  }, [ready, picture, fullWidth, fullHeight, apply]);
 
   useEffect(() => {
     if (ready) renderer.current!.setWantFull(wantFull);
   }, [ready, wantFull, picture]);
+
+  // Eine neue Drehung oder Entzerrung ist sofort zu sehen.
+  useEffect(redraw, [props.framing, redraw]);
+
+  useEffect(() => {
+    if (view.current && (props.fixed || wasFixed.current)) apply(fitFrame({ width, height }, surface()));
+    wasFixed.current = props.fixed === true;
+  }, [props.fixed, width, height, apply]);
 
   // Die Zeichenfläche folgt der Größe in Gerätepixeln.
   useEffect(() => {
@@ -179,7 +222,7 @@ export function PhotoView(props: Props) {
       element.height = Math.max(1, exact?.blockSize ?? Math.round(box.height * devicePixelRatio));
       if (!view.current) return;
       const size = { width, height };
-      apply(fitted.current ? fitView(size, element) : clampView(view.current, size, element));
+      apply(fitted.current ? fitFrame(size, element) : clampView(view.current, size, element));
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -217,7 +260,7 @@ export function PhotoView(props: Props) {
     const element = stage.current!;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      if (!view.current) return;
+      if (!view.current || latest.current.fixed) return;
       const lines = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
       // Ein Kneifen am Trackpad kommt als Rad mit ctrlKey und kleinen Werten an.
       const factor = Math.exp(-event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0015));
@@ -229,6 +272,7 @@ export function PhotoView(props: Props) {
   }, [zoomTo]);
 
   const down = (event: PointerEvent) => {
+    if (props.fixed) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, local(event.clientX, event.clientY));
     tap.current.moved = pointers.current.size > 1 ? Infinity : 0;
@@ -265,6 +309,14 @@ export function PhotoView(props: Props) {
   const up = (event: PointerEvent) => {
     if (!pointers.current.delete(event.pointerId) || event.type !== 'pointerup') return;
     if (tap.current.moved > 8 * devicePixelRatio) return;
+    const pick = latest.current.onPick;
+    if (pick && view.current) {
+      const at = local(event.clientX, event.clientY);
+      const corner = origin(view.current, surface());
+      const point: Point = [corner.x + at.x / view.current.scale, corner.y + at.y / view.current.scale];
+      if (point[0] >= 0 && point[1] >= 0 && point[0] <= width && point[1] <= height) pick(point);
+      return;
+    }
     const { time, x, y } = tap.current;
     const double =
       event.timeStamp - time < DOUBLE_TAP_MS &&
@@ -296,6 +348,16 @@ export function PhotoView(props: Props) {
     event.preventDefault();
   };
 
+  let overlay: ReactNode = null;
+  if (props.overlay && placed) {
+    const corner = origin(placed.view, placed);
+    const scale = placed.view.scale * placed.css;
+    overlay = props.overlay(
+      (point) => [(point[0] - corner.x) * scale, (point[1] - corner.y) * scale],
+      scale,
+    );
+  }
+
   return (
     <>
       <div
@@ -312,8 +374,9 @@ export function PhotoView(props: Props) {
         onKeyDown={key}
       >
         <canvas ref={canvas} aria-hidden="true" />
+        {overlay}
       </div>
-      <div className="zoom" role="group" aria-label="Zoom">
+      <div className="zoom" role="group" aria-label="Zoom" data-hidden={props.fixed}>
         <button
           type="button"
           aria-pressed={zoom.fitted}

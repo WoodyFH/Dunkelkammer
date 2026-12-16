@@ -270,3 +270,55 @@ test('Schwarz-Weiß hat ein gemeinsames Korn in allen Kanälen', async ({ page }
   expect(result.spread).toBeLessThan(0.002);
   expect(result.std).toBeGreaterThan(0.002);
 });
+
+test('Ausschnitt: Licht von außen scheint herein, das Korn wird nicht verzogen', async ({ page }) => {
+  await page.goto('/');
+  const result = await page.evaluate(async () => {
+    const load = (path: string) => import(/* @vite-ignore */ path);
+    const { loadStock } = await load('/src/film/data.ts');
+    const { prepare, NEUTRAL_SETTINGS } = await load('/src/film/setup.ts');
+    const { FilmEngine } = await load('/src/film/engine.ts');
+    const { framing, NO_GEOMETRY } = await load('/src/film/geometry.ts');
+    const { createImageTexture, writeImage, buildMips } = await load('/src/film/texture.ts');
+    const read = async (path: string) => (await fetch(`/data/${path}`)).arrayBuffer();
+    const data = await loadStock(read, 'kodak_vision3_500t', 'kodak_2383', 'srgb');
+    const setup = prepare(data, 'srgb', { ...NEUTRAL_SETTINGS, halation: 100 });
+
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter!.requestDevice();
+    const size = 512;
+    const engine = await FilmEngine.create(device, setup);
+    const render = async (lamp: boolean, frame: unknown, grain: boolean) => {
+      const rgb = new Float32Array(size * size * 3).fill(lamp ? 0.01 : 0.184);
+      // Lampe bei x = 266, gleich rechts neben einem 256 Pixel breiten Ausschnitt.
+      if (lamp) {
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            if (Math.hypot(x - 266, y - 256) <= 8) rgb.fill(40, (y * size + x) * 3, (y * size + x) * 3 + 3);
+          }
+        }
+      }
+      const source = createImageTexture(device, size, size, GPUTextureUsage.COPY_DST);
+      writeImage(device, source, rgb, 1);
+      buildMips(device, source);
+      return engine.render({ source, level: 0, sourcePixelUm: 7, frame, grain, glare: false, capture: true });
+    };
+    const left = { width: 256, height: 512, toSource: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
+    const lit = await render(true, left, false);
+    const at = (x: number) => lit.rgb[(256 * lit.width + x) * 3] as number;
+
+    // Gerade gedreht auf einer gleichmäßigen Fläche: dasselbe Korn wie ohne.
+    const turned = framing({ ...NO_GEOMETRY, angle: 10 }, size, size);
+    const plain = await render(false, { width: turned.width, height: turned.height, toSource: [1, 0, 0, 0, 1, 0, 0, 0, 1] }, true);
+    const rotated = await render(false, turned, true);
+    let difference = 0;
+    for (let i = 0; i < plain.rgb.length; i++) {
+      difference = Math.max(difference, Math.abs(plain.rgb[i] - rotated.rgb[i]));
+    }
+    return { width: lit.width, edge: at(255), far: at(100), difference };
+  });
+  console.log('Ausschnitt', result);
+  expect(result.width).toBe(256);
+  expect(result.edge).toBeGreaterThan(result.far + 0.02);
+  expect(result.difference).toBeLessThan(0.002);
+});

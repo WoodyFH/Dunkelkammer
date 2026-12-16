@@ -507,6 +507,13 @@ test.describe('Handy quer', () => {
     ]);
     expect(overflow[0]).toBeLessThanOrEqual(0);
     expect(overflow[1]).toBeLessThanOrEqual(0);
+    // Nichts in der Kopfzeile ragt aus der Spalte.
+    const head = (await page.locator('header').boundingBox())!;
+    for (const button of await page.locator('header button:visible').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(head.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(head.x + head.width);
+    }
     await page.screenshot({ path: 'test-results/quer.png' });
   });
 });
@@ -577,6 +584,147 @@ test('Schwarz-Weiß ist neutral, hat Gradation statt Druckfarbe und erklärt sei
   await korn.click();
   await expect(page.getByText('Größe der Silberkristalle')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+const ready = (page: Page) =>
+  expect(stage(page)).toHaveAttribute('data-resolution', /preview|full/, { timeout: 60_000 });
+
+/** Breite und Höhe des exportierten JPEGs. */
+async function exportedSize(page: Page): Promise<[number, number]> {
+  const download = page.waitForEvent('download', { timeout: 120_000 });
+  await exportButton(page).filter({ visible: true }).click();
+  const bytes = readFileSync(await (await download).path());
+  for (let i = 2; i < bytes.length; ) {
+    const marker = bytes.readUInt16BE(i);
+    if (marker >= 0xffc0 && marker <= 0xffc3) return [bytes.readUInt16BE(i + 7), bytes.readUInt16BE(i + 5)];
+    i += 2 + bytes.readUInt16BE(i + 2);
+  }
+  throw new Error('keine Größe im JPEG');
+}
+
+test('Bearbeiten: Ausschnitt, Drehung und Rückgängig wirken auch im Export', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await ready(page);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  await page.getByRole('button', { name: 'Zuschneiden', exact: true }).click();
+  await expect(page.locator('.crop')).toBeVisible();
+  // Kein Text ragt aus seinem Knopf, auch nicht auf schmalen Schirmen.
+  const spilling = () =>
+    page.locator('.edit button:not(.handle)').evaluateAll((items) =>
+      items.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent),
+    );
+  const size = page.viewportSize()!;
+  for (const width of [320, 375, size.width]) {
+    await page.setViewportSize({ width, height: size.height });
+    expect(await spilling()).toEqual([]);
+  }
+  await page.getByRole('combobox', { name: 'Seitenverhältnis' }).selectOption('1:1');
+
+  // Anfasser mit der Tastatur: rechte Kante nach innen.
+  const handle = page.getByRole('button', { name: 'Ecke rechts unten' });
+  const before = (await handle.boundingBox())!;
+  await handle.press('ArrowLeft');
+  await handle.press('ArrowLeft');
+  await expect.poll(async () => (await handle.boundingBox())!.x).toBeLessThan(before.x - 2);
+  await page.getByRole('button', { name: '90° rechts' }).click();
+  await page.getByRole('button', { name: 'Zuschnitt fertig' }).click();
+  await page.getByRole('button', { name: 'Drehen und Perspektive' }).click();
+  // Beim Drehen bleibt der Rahmen an seinem Platz, nur das Foto bewegt sich.
+  const grid = () => page.locator('.crop.align .grid').getAttribute('d');
+  const resolution = await stage(page).getAttribute('data-resolution');
+  const still = await grid();
+  await slider(page, 'Gerade drehen').fill('5');
+  const corner = (d: string | null) => (d ?? '').split('M')[1]!.split(/[ L]/).map(Number);
+  await expect
+    .poll(async () => Math.abs(corner(await grid())[0]! - corner(still)[0]!))
+    .toBeLessThan(3);
+  expect(resolution).not.toBe('none');
+  await page.getByRole('button', { name: 'Ausrichten fertig' }).click();
+
+  const [width, height] = await exportedSize(page);
+  expect(Math.abs(width - height)).toBeLessThanOrEqual(1);
+  expect(width).toBeLessThan(600);
+
+  // Alles zurück: wieder das ganze Bild.
+  await page.getByRole('button', { name: 'Ausschnitt zurücksetzen' }).click();
+  await expect.poll(async () => (await exportedSize(page)).join('x'), { timeout: 120_000 }).toBe('800x600');
+  await page.getByRole('button', { name: 'Rückgängig' }).click();
+  await expect(page.getByRole('button', { name: 'Ausschnitt zurücksetzen' })).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Belichtungsmesser trifft das Ziel, auch ohne Film', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await ready(page);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  const lightness = async () => {
+    const [r, g, b] = (await screenColors(page, [FIELDS[0]!]))[0]!.map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const y = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    return y > 0.008856 ? 116 * Math.cbrt(y) - 16 : 903.3 * y;
+  };
+  await page.getByRole('button', { name: 'Belichtungsmesser' }).click();
+  await expect(page.getByRole('button', { name: 'Mittel' })).toBeDisabled();
+  const box = (await page.locator('.surface').boundingBox())!;
+  await page.mouse.click(box.x + box.width * FIELDS[0]![0], box.y + box.height * FIELDS[0]![1]);
+  await expect(page.locator('.mark')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Mittel' }).click();
+  await expect(page.getByText(/Helligkeit \d+ von 100|Regler reicht nicht/)).toBeVisible();
+  await expect.poll(async () => Math.abs((await lightness()) - 50)).toBeLessThan(5);
+
+  await page.getByRole('switch', { name: /Film/ }).uncheck();
+  await page.getByRole('button', { name: 'Mittel' }).click();
+  await expect.poll(async () => Math.abs((await lightness()) - 50)).toBeLessThan(5);
+  await page.getByRole('button', { name: 'Film', exact: true }).click();
+  await expect(page.getByText('Der Film ist ausgeschaltet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Film einschalten' }).click();
+  await expect(filmButton(page)).toBeVisible();
+  // Ohne offenen Belichtungsmesser keine Marke.
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  await expect(page.locator('.mark')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Belichtungsmesser' }).click();
+  await page.mouse.click(box.x + box.width / 3, box.y + box.height / 3);
+  await page.getByRole('button', { name: 'Belichtungsmesser' }).click();
+  await expect(page.locator('.mark')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Am Handy bleibt beim Scrollen ein Streifen der Bildmitte stehen', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await ready(page);
+  await page.getByRole('button', { name: 'Kontaktbogen' }).click();
+  const canvas = page.locator('dialog.sheet canvas').first();
+  await canvas.waitFor({ timeout: 60_000 });
+  const thumb = (await canvas.boundingBox())!;
+  // Das ganze Foto, nicht nur ein Streifen.
+  expect(thumb.width / thumb.height).toBeCloseTo(4 / 3, 1);
+  expect(thumb.height).toBeGreaterThan(80);
+  await page.keyboard.press('Escape');
+
+  await page.getByText('Über Dunkelkammer').click();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.locator('.stage')).toHaveAttribute('data-scrolled', 'true');
+  // Der Inhalt wird erst beim Scroll-Ereignis nachgeschoben, deshalb wird gewartet.
+  const view = () =>
+    page.evaluate(() => {
+      const stage = document.querySelector('.stage')!.getBoundingClientRect();
+      const surface = document.querySelector('.surface')!.getBoundingClientRect();
+      return { visible: stage.bottom, middle: (surface.top + surface.bottom) / 2 };
+    });
+  await expect.poll(async () => Math.abs((await view()).middle - (await view()).visible / 2)).toBeLessThan(6);
+  expect((await view()).visible).toBeGreaterThan(40);
+  expect((await view()).visible).toBeLessThan(70);
+  await page.screenshot({ path: 'test-results/streifen.png' });
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.locator('.stage')).not.toHaveAttribute('data-scrolled', 'true');
 });
 
 test('Manifest für den Home-Bildschirm', async ({ page }) => {

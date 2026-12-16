@@ -42,6 +42,10 @@ export interface RenderOptions {
   target?: GPUTexture;
   boost?: Boost;
   grain?: boolean;
+  /** Ausschnitt: Größe auf Stufe 0 der Quelle und Ergebnispixel zu Quellpixel. */
+  frame?: { width: number; height: number; toSource: readonly number[] };
+  /** Ohne Film entwickeln. */
+  filmOff?: boolean;
   /** Streulicht beim Betrachten des Abzugs (nur sein Mittelwert). */
   glare?: boolean;
   seed?: number;
@@ -59,7 +63,7 @@ export interface Captured {
   rgb: Float32Array;
 }
 
-const TILE_FLOATS = 68;
+const TILE_FLOATS = 84;
 const BLUR_FLOATS = 12 + 10 * 4;
 const RECURSIVE_FLOATS = 24;
 /** Kantenlänge des Kachelpuffers, Kern plus Rand. */
@@ -83,6 +87,7 @@ const BINDINGS = [
 
 const PASSES = [
   'tileExpose',
+  'tileNeutral',
   'tailSource',
   'tileDevelopLog',
   'tileDevelopFinal',
@@ -203,8 +208,9 @@ export class FilmEngine {
     const { device, setup } = this;
     const { film } = setup;
     const { source, level, sourcePixelUm, signal } = options;
-    const width = Math.max(1, source.width >> level);
-    const height = Math.max(1, source.height >> level);
+    const { frame } = options;
+    const width = Math.max(1, (frame?.width ?? source.width) >> level);
+    const height = Math.max(1, (frame?.height ?? source.height) >> level);
     const pixelUm = sourcePixelUm * 2 ** level;
     const fullPixelUm = options.fullPixelUm ?? sourcePixelUm;
     const px = (um: readonly number[]) => um.map((v) => v / pixelUm);
@@ -267,9 +273,9 @@ export class FilmEngine {
       source.mipLevelCount - 1 - level,
     );
     const tailLevel = level + steps;
-    const tailWidth = Math.max(1, source.width >> tailLevel);
-    const tailHeight = Math.max(1, source.height >> tailLevel);
-    const tailOn = coupler.sizeUm > 0 && coupler.tailWeight > 0;
+    const tailWidth = Math.max(1, (frame?.width ?? source.width) >> tailLevel);
+    const tailHeight = Math.max(1, (frame?.height ?? source.height) >> tailLevel);
+    const tailOn = !options.filmOff && coupler.sizeUm > 0 && coupler.tailWeight > 0;
 
     // ---- Puffer -----------------------------------------------------------
     const owned: GPUBuffer[] = [];
@@ -506,6 +512,7 @@ export class FilmEngine {
     const sharpen = unsharpAmount > 0 && gaussianKernel(unsharp).radius > 0;
     if (sharpen) jobs.push(...soften(b, e, unsharp));
     jobs.push(pass('tileFinish', mainGroup, size, rows));
+    if (options.filmOff) jobs.splice(0, jobs.length, pass('tileNeutral', mainGroup, size, rows));
 
     // ---- Kennwerte der Kachel ---------------------------------------------
     const tileData = new ArrayBuffer(TILE_FLOATS * 4);
@@ -532,6 +539,12 @@ export class FilmEngine {
       ints[18] = grainOn ? (setup.bw ? 2 : 1) : 0;
       floats.set(viewing, 20);
       floats.set(grain.values, 24);
+      if (frame) {
+        // WGSL legt die Matrix spaltenweise ab.
+        const m = frame.toSource;
+        for (let c = 0; c < 3; c++) floats.set([m[c]!, m[3 + c]!, m[6 + c]!], 68 + c * 4);
+        ints[80] = 1;
+      }
     };
 
     // Passt das Bild in eine Kachel, bleiben ihre Zwischenergebnisse gültig:
@@ -541,9 +554,10 @@ export class FilmEngine {
     const upstream = JSON.stringify([
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
       setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm, setup.push,
+      frame, options.filmOff,
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);
-    const reusable = single && !options.capture;
+    const reusable = single && !options.capture && !options.filmOff;
     const start =
       !reusable || this.held.upstream !== upstream
         ? 0
@@ -688,7 +702,7 @@ export class FilmEngine {
     const total = [0, 1, 2].map((c) => max[0]![c]! + max[1]![c]! + max[2]![c]!);
 
     // Reihenfolge wie im Shader: count, max, densityMin, fog, uniformity.
-    const values = new Float32Array(TILE_FLOATS - 24);
+    const values = new Float32Array(44);
     const cloud = [0, 0, 0];
     for (let layer = 0; layer < 3; layer++) {
       for (let c = 0; c < 3; c++) {

@@ -17,12 +17,12 @@ export interface View {
 export const MAX_SCALE = 1;
 
 /** Ganzes Bild sichtbar, kleine Bilder werden nicht vergrößert. */
-export function fitScale(image: Size, surface: Size): number {
-  return Math.min(surface.width / image.width, surface.height / image.height, MAX_SCALE);
+export function fitScale(image: Size, surface: Size, max = MAX_SCALE): number {
+  return Math.min(surface.width / image.width, surface.height / image.height, max);
 }
 
-export function fitView(image: Size, surface: Size): View {
-  return { scale: fitScale(image, surface), centerX: image.width / 2, centerY: image.height / 2 };
+export function fitView(image: Size, surface: Size, max = MAX_SCALE): View {
+  return { scale: fitScale(image, surface, max), centerX: image.width / 2, centerY: image.height / 2 };
 }
 
 /** Hält Maßstab und Ausschnitt in den Grenzen. */

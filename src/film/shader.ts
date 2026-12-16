@@ -84,6 +84,8 @@ struct Params {
   push: vec4f,
   // Vorbelichtung des Papiers
   preflash: vec4f,
+  // Arbeitsfarbraum zur Ausgabe, für die Ansicht ohne Film
+  neutral: mat3x3f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -338,6 +340,9 @@ struct Tile {
   densityMin: vec4f,
   grainFog: array<vec4f, 3>,
   uniformity: vec4f,
+  // Ausschnitt: Ergebnispixel zu Pixel der Quelle (beides Stufe 0)
+  frame: mat3x3f,
+  framed: u32,
 }
 
 @group(1) @binding(0) var<uniform> tile: Tile;
@@ -374,15 +379,60 @@ fn boost(raw: vec3f) -> vec3f {
   return raw + tile.boost.z * (exp(tile.boost.y * dx) - tile.boost.y * dx - 1.0);
 }
 
-fn exposed(at: vec2u) -> vec3f {
-  let rgb = textureLoad(source, at, tile.level).rgb;
-  return boost(filmRaw(rgb) * p.film.x);
+// Das Bild an einem Punkt des Ergebnisses. Mit Ausschnitt wird durch die
+// Umrechnung gelesen, auch knapp außerhalb, damit Licht von dort hereinscheint.
+fn picture(at: vec2i) -> vec3f {
+  if (tile.framed == 0u) {
+    let p = vec2i(
+      mirrorIndex(at.x, i32(tile.image.x)),
+      mirrorIndex(at.y, i32(tile.image.y)),
+    );
+    return textureLoad(source, p, tile.level).rgb;
+  }
+  let scale = f32(1u << tile.level);
+  let q = tile.frame * vec3f((vec2f(at) + 0.5) * scale, 1.0);
+  let s = q.xy / q.z / scale - 0.5;
+  let base = vec2i(floor(s));
+  let f = s - vec2f(base);
+  let size = vec2i(textureDimensions(source, tile.level));
+  let lo = vec2i(mirrorIndex(base.x, size.x), mirrorIndex(base.y, size.y));
+  let hi = vec2i(mirrorIndex(base.x + 1, size.x), mirrorIndex(base.y + 1, size.y));
+  let top = mix(
+    textureLoad(source, lo, tile.level).rgb,
+    textureLoad(source, vec2i(hi.x, lo.y), tile.level).rgb,
+    f.x,
+  );
+  let bottom = mix(
+    textureLoad(source, vec2i(lo.x, hi.y), tile.level).rgb,
+    textureLoad(source, hi, tile.level).rgb,
+    f.x,
+  );
+  return mix(top, bottom, f.y);
+}
+
+fn exposed(at: vec2i) -> vec3f {
+  return boost(filmRaw(picture(at)) * p.film.x);
 }
 
 @compute @workgroup_size(8, 8)
 fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
-  bufA[id.y * tile.size + id.x] = vec4f(exposed(imagePoint(id.xy)), 0.0);
+  bufA[id.y * tile.size + id.x] = vec4f(exposed(tile.origin + vec2i(id.xy)), 0.0);
+}
+
+// Ohne Film: nur Belichtung und Ausgabefarbraum, wie die neutrale Ansicht.
+@compute @workgroup_size(8, 8)
+fn tileNeutral(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let at = tile.origin + vec2i(id.xy);
+  let rgb = clamp(p.neutral * (picture(at) * p.film.x), vec3f(0.0), vec3f(1.0));
+  bufT[id.y * tile.size + id.x] = vec4f(rgb, 1.0);
+  let inner = id.xy - vec2u(tile.margin);
+  if (all(id.xy >= vec2u(tile.margin))
+    && all(inner < vec2u(tile.size, tile.rows) - 2u * tile.margin)
+    && all(at < vec2i(tile.image))) {
+    textureStore(developed, at, vec4f(rgb, 1.0));
+  }
 }
 
 // Vorlauf über das ganze Bild in kleiner Auflösung, für den weiten Ausläufer
@@ -390,7 +440,7 @@ fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 8)
 fn tailSource(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= tile.image)) { return; }
-  let logE = log10Safe(exposed(id.xy));
+  let logE = log10Safe(exposed(vec2i(id.xy)));
   bufB[id.y * tile.image.x + id.x] = vec4f(couplerCorrection(logE), 0.0);
 }
 

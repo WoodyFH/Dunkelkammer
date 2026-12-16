@@ -35,6 +35,7 @@ export const PAPERS = [
   { id: 'kodak_2383', name: 'Kopierfilm 2383' },
   { id: 'kodak_2393', name: 'Kopierfilm 2393' },
   { id: 'kodak_2302', name: 'Printfilm 2302' },
+  { id: 'ilford_multigrade', name: 'Multigrade Fotopapier' },
 ];
 
 const ENDURA = { paper: 'kodak_portra_endura' };

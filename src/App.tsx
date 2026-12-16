@@ -4,20 +4,26 @@ import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
 import { FILMS, PAPERS, type Film } from './film/films.ts';
+import { apply, framing, NO_GEOMETRY, type Framing, type Geometry, type Point } from './film/geometry.ts';
+import { lightnessAt, solveExposure } from './film/meter.ts';
 import type { Highlights } from './film/highlights.ts';
 import { filmRaw } from './film/model.ts';
 import { BOOST_EV, defaultSettings, prepare, type Settings } from './film/setup.ts';
+import { cameraName } from './raw/camera.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
 import type { DecodeResult } from './raw/decoder.worker.ts';
 import type { DecodeTimings, RawInfo } from './raw/types.ts';
 import { ContactSheet } from './ui/ContactSheet.tsx';
 import { Controls } from './ui/Controls.tsx';
+import { EditPanel, type Tool } from './ui/EditPanel.tsx';
 import { Expert } from './ui/Expert.tsx';
 import { FilmPicker } from './ui/FilmPicker.tsx';
 import { UpdateNotice } from './ui/UpdateNotice.tsx';
+import { AlignGrid, CropOverlay } from './view/CropOverlay.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
 import { previewLevel, type Look, type Picture, type Stage } from './view/renderer.ts';
 import { Thumbnail } from './view/Thumbnail.tsx';
+import { useStrip } from './view/useStrip.ts';
 
 const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
 
@@ -73,11 +79,14 @@ function makeLook(
   settings: Settings,
   autoExposureEv: number,
   highlights: Highlights,
+  framed: Framing,
+  off = false,
 ): Look {
+  // Ohne Film zählt nur die „Belichtung“, ohne Automatik und Push.
   const setup = prepare(
     data,
     space,
-    { ...settings, autoExposureEv },
+    off ? { ...settings, autoExposureEv: 0, pushStops: 0 } : { ...settings, autoExposureEv },
     { pushProfile: film.push?.[settings.pushStops] !== undefined },
   );
   // Höchster Rohwert im ganzen Bild, aus seinen hellsten Pixeln.
@@ -88,8 +97,10 @@ function makeLook(
   }
   return {
     setup,
+    framing: framed,
+    off,
     boost: {
-      ev: settings.boostEv ?? autoBoost(highlights),
+      ev: off ? 0 : (settings.boostEv ?? autoBoost(highlights)),
       maxRaw: maxRaw * setup.exposureFactor,
     },
   };
@@ -205,6 +216,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     images: {},
   });
   const photo = useRef<PhotoControls>(null);
+  const stage = useRef<HTMLElement>(null);
+  useStrip(stage);
   const changedAt = useRef<number | null>(null);
   const decodeStart = useRef(0);
   const pendingDecode = useRef<{ level: Stage; timings: DecodeTimings }>(null);
@@ -247,14 +260,63 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     [standard, chosen, film],
   );
 
+  const info = developed?.info;
+  const sideways = info?.flip === 5 || info?.flip === 6;
+  const size = useMemo(
+    () =>
+      info && {
+        width: sideways ? info.sensorHeight : info.sensorWidth,
+        height: sideways ? info.sensorWidth : info.sensorHeight,
+      },
+    [info, sideways],
+  );
+
+  // ---- Ausschnitt und Bearbeiten ----------------------------------------
+  const [history, setHistory] = useState<Geometry[]>([NO_GEOMETRY]);
+  const geometry = history.at(-1)!;
+  const lastEdit = useRef({ key: '', at: 0 });
+  const [filmOn, setFilmOn] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [tool, setTool] = useState<Tool>(null);
+  const [freeCorners, setFreeCorners] = useState(false);
+  /** Messstelle in Pixeln des ungeschnittenen Bilds. */
+  const [mark, setMark] = useState<Point>();
+  const [measured, setMeasured] = useState('');
+  // Beim Zuschneiden und Ausrichten wird der Film einmal auf dem ganzen Bild
+  // gerechnet. Drehen und Ziehen verschiebt nur die Anzeige, das bleibt flüssig.
+  // Danach wird mit dem Ausschnitt neu gerechnet, mit unverzogenem Korn.
+  const shaping = tool === 'crop' || tool === 'align';
+  const wholeView = tool === 'crop' || (tool === 'align' && freeCorners);
+  const framed = useMemo(
+    () => size && framing(geometry, size.width, size.height, wholeView),
+    [geometry, size, wholeView],
+  );
+  const untouched = useMemo(
+    () => size && framing(NO_GEOMETRY, size.width, size.height),
+    [size],
+  );
+  const rendered = shaping ? untouched : framed;
+
+  const changeGeometry = (values: Partial<Geometry>, key: string) => {
+    const now = performance.now();
+    // Ein Zug am Regler ist ein Schritt, nicht hundert.
+    const same = lastEdit.current.key === key && now - lastEdit.current.at < 800;
+    lastEdit.current = { key, at: now };
+    changedAt.current = now;
+    setHistory((all) => {
+      const next = { ...all.at(-1)!, ...values };
+      return same && all.length > 1 ? [...all.slice(0, -1), next] : [...all.slice(-50), next];
+    });
+  };
+
   const autoEv = developed?.autoExposureEv;
   const highlights = developed?.highlights;
   const look = useMemo(
     () =>
-      data && current && settings && autoEv !== undefined && highlights
-        ? makeLook(film, data, settings, autoEv, highlights)
+      data && current && settings && autoEv !== undefined && highlights && rendered
+        ? makeLook(film, data, settings, autoEv, highlights, rendered, !filmOn)
         : undefined,
-    [film, data, current, settings, autoEv, highlights],
+    [film, data, current, settings, autoEv, highlights, rendered, filmOn],
   );
 
   /** Ob der Abzug in voller Auflösung zu den Reglern passt. */
@@ -336,29 +398,19 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     setShown((before) => (before === 'full' ? 'full' : stage));
   }, []);
 
-  const info = developed?.info;
-  const sideways = info?.flip === 5 || info?.flip === 6;
-  const size = useMemo(
-    () =>
-      info && {
-        width: sideways ? info.sensorHeight : info.sensorWidth,
-        height: sideways ? info.sensorWidth : info.sensorHeight,
-      },
-    [info, sideways],
-  );
-
   const onScale = useCallback(
     (scale: number) => {
-      if (!size) return;
-      const preview = Math.max(size.width, size.height) >> previewLevel(size);
-      if (scale * Math.max(size.width, size.height) > preview * PREVIEW_STRETCH) setWantFull(true);
+      if (!framed) return;
+      const preview = Math.max(framed.width, framed.height) >> previewLevel(framed);
+      if (scale * Math.max(framed.width, framed.height) > preview * PREVIEW_STRETCH) setWantFull(true);
     },
-    [size],
+    [framed],
   );
 
   // ---- Kontaktbogen ------------------------------------------------------
   const openSheet = async () => {
-    if (autoEv === undefined || !highlights) return;
+    if (autoEv === undefined || !highlights || !size) return;
+    const cut = framing(geometry, size.width, size.height);
     setSheet({ open: true, images: {} });
     try {
       const items = await Promise.all(
@@ -371,7 +423,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
           const itemSettings = { ...standardOf(item, stockData), ...values };
           return {
             id: item.id,
-            look: makeLook(item, stockData, itemSettings, autoEv, highlights),
+            look: makeLook(item, stockData, itemSettings, autoEv, highlights, cut),
           };
         }),
       );
@@ -395,6 +447,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
 
   // ---- Export ------------------------------------------------------------
   const startExport = () => {
+    // Exportiert wird der Ausschnitt, nicht das ganze Bild vom Zuschneiden.
+    setTool(null);
     setExported({ status: 'working', since: performance.now() });
     setWantFull(true);
   };
@@ -407,7 +461,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     photo.current!.exportJpeg().then(
       (blob) => {
         if (gone) return;
-        const name = `${file.name.replace(/\.[^.]+$/, '')}-${film.suffix}.jpg`;
+        const name = `${file.name.replace(/\.[^.]+$/, '')}-${filmOn ? film.suffix : 'ohne-film'}.jpg`;
         const result = new File([blob], name, { type: 'image/jpeg' });
         setTimings((all) => ({ ...all, export: performance.now() - exportSince }));
         if (!sharing(result)) download(result);
@@ -420,7 +474,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     return () => {
       gone = true;
     };
-  }, [exportSince, fullCurrent, file, film]);
+  }, [exportSince, fullCurrent, file, film, filmOn]);
 
   const share = async () => {
     if (exported.status !== 'ready') return;
@@ -429,6 +483,80 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     } catch (reason) {
       if ((reason as Error).name !== 'AbortError') download(exported.file);
     }
+  };
+
+  // ---- Belichtungsmesser -------------------------------------------------
+  const measure = async (target: number) => {
+    if (!mark || !data || !settings || autoEv === undefined || !highlights || !framed) return;
+    const sample = await photo.current!.sample(mark[0], mark[1]);
+    const result = solveExposure(
+      (exposureEv) =>
+        lightnessAt(
+          makeLook(film, data, { ...settings, exposureEv }, autoEv, highlights, framed, !filmOn).setup,
+          sample.rgb,
+          !filmOn,
+        ),
+      target,
+    );
+    change({ exposureEv: result.ev });
+    const value = Math.round(result.lightness);
+    setMeasured(
+      [
+        sample.blown ? 'Die Stelle ist im RAW ausgebrannt, dort fehlt die Zeichnung.' : '',
+        result.reached
+          ? `Die Stelle hat jetzt die Helligkeit ${value} von 100.`
+          : `Der Regler reicht nicht. Die Stelle kommt nur auf ${value} von 100.`,
+      ].join(' ').trim(),
+    );
+  };
+
+  const showTab = (edit: boolean) => {
+    setEditing(edit);
+    chooseTool(null);
+  };
+
+  const chooseTool = (next: Tool) => {
+    setTool(next);
+    // Die Messmarke gehört nur zum offenen Belichtungsmesser.
+    if (next !== 'meter') {
+      setMark(undefined);
+      setMeasured('');
+    }
+  };
+
+  const overlay = (toScreen: (point: Point) => Point, scale: number) => {
+    if (!framed || !size) return null;
+    if (tool === 'crop') {
+      return (
+        <CropOverlay
+          framing={framed}
+          geometry={geometry}
+          source={size}
+          toScreen={toScreen}
+          scale={scale}
+          corners={freeCorners}
+          onChange={changeGeometry}
+        />
+      );
+    }
+    if (tool === 'align') {
+      return wholeView ? (
+        <CropOverlay
+          framing={framed}
+          geometry={geometry}
+          source={size}
+          toScreen={toScreen}
+          scale={scale}
+          corners
+          onChange={changeGeometry}
+        />
+      ) : (
+        <AlignGrid framing={framed} toScreen={toScreen} />
+      );
+    }
+    if (tool !== 'meter' || !mark) return null;
+    const [left, top] = toScreen(apply(framed.fromSource, mark));
+    return <span className="mark" style={{ left, top }} />;
   };
 
   const exportButton =
@@ -441,11 +569,15 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
       <button
         type="button"
         className="primary"
+        aria-label={exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}
         onClick={startExport}
         disabled={!shown || !look || exported.status === 'working'}
       >
         <Download aria-hidden="true" size={20} strokeWidth={1.5} />
-        {exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}
+        <span className="long">{exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}</span>
+        <span className="short" aria-hidden="true">
+          Export
+        </span>
       </button>
     );
 
@@ -459,29 +591,27 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     <>
       <header>
         <h1>Dunkelkammer</h1>
-        <button type="button" className="compact" aria-label="Öffnen" onClick={onOpen}>
-          <FolderOpen aria-hidden="true" size={20} strokeWidth={1.5} />
-          <span>Öffnen</span>
-        </button>
-        <button
-          type="button"
-          className="compact"
-          aria-label="Kontaktbogen"
-          title="Dieses Foto auf allen Filmen"
-          disabled={!shown || exported.status === 'working'}
-          onClick={() => void openSheet()}
-        >
-          <LayoutGrid aria-hidden="true" size={20} strokeWidth={1.5} />
-          <span>Kontaktbogen</span>
-        </button>
+        <nav aria-label="Bereiche">
+          <button type="button" onClick={onOpen}>
+            Öffnen
+          </button>
+          <button type="button" aria-pressed={!editing} onClick={() => showTab(false)}>
+            Film
+          </button>
+          <button type="button" aria-pressed={editing} disabled={!shown} onClick={() => showTab(true)}>
+            Bearbeiten
+          </button>
+        </nav>
         <div className="header-export">{exportButton}</div>
       </header>
 
       <main>
         <section
+          ref={stage}
           className="stage"
           aria-busy={step !== '' && !error}
           data-resolution={fullCurrent ? 'full' : shown ? 'preview' : 'none'}
+          data-tool={tool ?? undefined}
         >
           {error && (
             <p role="alert" className="error">
@@ -491,7 +621,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
           {!shown && !error && thumbnail && (
             <Thumbnail {...thumbnail} label={`Vorschaubild von ${file.name}`} />
           )}
-          {developed && size && (
+          {developed && size && framed && (
             // Bis zum ersten Zeichnen unsichtbar, damit das Vorschaubild stehen bleibt.
             <div className="viewer" data-hidden={!shown}>
               <PhotoView
@@ -500,8 +630,20 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
                 look={look}
                 wantFull={wantFull && developed.level === 'full'}
                 full={size}
+                frame={framed}
+                framing={framed}
+                fixed={shaping}
+                overlay={overlay}
+                onPick={
+                  tool === 'meter'
+                    ? (point) => {
+                        setMark(apply(framed.toSource, point));
+                        setMeasured('');
+                      }
+                    : undefined
+                }
                 space={space}
-                label={`${file.name} auf ${film.name}`}
+                label={filmOn ? `${file.name} auf ${film.name}` : `${file.name} ohne Film`}
                 onLoaded={onLoaded}
                 onBusy={setBusy}
                 onRendered={onRendered}
@@ -518,51 +660,97 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         </section>
 
         <aside>
-          <FilmPicker films={FILMS} value={filmId} onChange={chooseFilm} />
-
-          {settings && standard && (
-            <Controls
-              key={film.id}
-              film={film}
-              settings={settings}
-              standard={standard}
-              stops={Object.keys(data!.film.development ?? {}).map(Number)}
-              onChange={change}
+          {editing && settings ? (
+            <EditPanel
+              geometry={geometry}
+              onGeometry={changeGeometry}
+              onUndo={history.length > 1 ? () => setHistory((all) => all.slice(0, -1)) : null}
+              onReset={
+                JSON.stringify(geometry) === JSON.stringify(NO_GEOMETRY)
+                  ? null
+                  : () => changeGeometry(NO_GEOMETRY, 'reset')
+              }
+              tool={tool}
+              onTool={chooseTool}
+              corners={freeCorners}
+              onCorners={setFreeCorners}
+              film={film.name}
+              filmOn={filmOn}
+              onFilmOn={setFilmOn}
+              exposureEv={settings.exposureEv}
+              onExposure={(exposureEv) => change({ exposureEv })}
+              marked={mark !== undefined}
+              onTarget={(lightness) => void measure(lightness)}
+              message={measured}
             />
-          )}
+          ) : !filmOn ? (
+            <>
+              <p className="note">Der Film ist ausgeschaltet.</p>
+              <button type="button" onClick={() => setFilmOn(true)}>
+                Film einschalten
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="film-row">
+                <FilmPicker films={FILMS} value={filmId} onChange={chooseFilm} />
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="Kontaktbogen"
+                  title="Dieses Foto auf allen Filmen"
+                  disabled={!shown || exported.status === 'working'}
+                  onClick={() => void openSheet()}
+                >
+                  <LayoutGrid aria-hidden="true" size={20} strokeWidth={1.5} />
+                </button>
+              </div>
 
-          {data && settings && standard && highlights && (
-            <Expert
-              film={film}
-              data={data.film}
-              settings={settings}
-              standard={standard}
-              autoBoostEv={autoBoost(highlights)}
-              onChange={change}
-              open={expertOpen}
-              onToggle={setExpertOpen}
-            />
-          )}
+              {settings && standard && (
+                <Controls
+                  key={film.id}
+                  film={film}
+                  settings={settings}
+                  standard={standard}
+                  stops={Object.keys(data!.film.development ?? {}).map(Number)}
+                  onChange={change}
+                />
+              )}
 
-          <p className="note">
-            {paper === null
-              ? 'Direktscan'
-              : `Abzug auf ${PAPERS.find((p) => p.id === paper)!.name}`}. Näherung: Das
-            Spektrum wird aus RGB rekonstruiert,{' '}
-            {film.group !== 'bw'
-              ? 'die Stärke der Kuppler ist geschätzt.'
-              : film.film === 'bw_doublex'
-                ? 'die Korngröße ist geschätzt.'
-                : 'die Filmkurven sind aus dem Datenblatt digitalisiert.'}
-          </p>
+              {data && settings && standard && highlights && (
+                <Expert
+                  film={film}
+                  data={data.film}
+                  settings={settings}
+                  standard={standard}
+                  autoBoostEv={autoBoost(highlights)}
+                  onChange={change}
+                  open={expertOpen}
+                  onToggle={setExpertOpen}
+                />
+              )}
 
-          {developed && size && (
-            <details className="facts">
-              <summary>Bildinfo</summary>
-              <Facts name={file.name} developed={developed} size={size} timings={timings} />
-            </details>
+              <p className="note">
+                {paper === null
+                  ? 'Direktscan'
+                  : `Abzug auf ${PAPERS.find((p) => p.id === paper)!.name}`}. Näherung: Das
+                Spektrum wird aus RGB rekonstruiert,{' '}
+                {film.group !== 'bw'
+                  ? 'die Stärke der Kuppler ist geschätzt.'
+                  : film.film === 'bw_doublex'
+                    ? 'die Korngröße ist geschätzt.'
+                    : 'die Kurven sind aus dem Datenblatt digitalisiert.'}
+              </p>
+
+              {developed && size && (
+                <details className="facts">
+                  <summary>Bildinfo</summary>
+                  <Facts name={file.name} developed={developed} size={size} timings={timings} />
+                </details>
+              )}
+              <About />
+            </>
           )}
-          <About />
           <div className="panel-export">{exportButton}</div>
         </aside>
       </main>
@@ -598,7 +786,7 @@ function Facts({ name, developed, size, timings }: FactsProps) {
   const { info, autoExposureEv, vignetted, skipped, highlights } = developed;
   const rows: [string, string][] = [
     ['Datei', name],
-    ['Kamera', `${info.make} ${info.model}`],
+    ['Kamera', cameraName(info.make, info.model)],
     ['Größe', `${size.width} × ${size.height}`],
     ['Belichtungsautomatik', `${autoExposureEv > 0 ? '+' : ''}${decimal(autoExposureEv)} EV`],
     ['Ausgebrannte Lichter', highlights.clipped ? 'ja, Helligkeit geschätzt (Näherung)' : 'keine'],

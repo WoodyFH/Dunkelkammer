@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 5, E1 (Schwarz-Weiß, Erklärungen, feineres Design). Nächstes Paket ist E2. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, E2 (Bearbeiten-Modus mit Ausschnitt und Belichtungsmesser). Nächstes Paket ist E3. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
 
@@ -14,8 +14,7 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus und E1.
-- **E2 Bearbeiten-Modus** mit Ausschnitt und Belichtungsmesser. Eigener Modus neben „Kontaktbogen“, optisch getrennt, mit Film kombiniert. Der Film lässt sich dort ausschalten, standardmäßig ist einer aktiv. Ausschnitt: frei, Original, 3:2, 4:5, 1:1, 16:9 hoch und quer, gerade drehen ±45° mit Raster und 90°-Schritten, Perspektive per Regler und vier Ecken. Belichtungsmesser: Fläche antippen, „Dunkel“, „Mittel“ oder „Hell“, iterativ ohne Korn und Halation, höchstens 5 L* daneben.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1 und E2.
 - **E3 übriger Bearbeitungsmodus:** Licht, Farbe, Details.
 - Danach Masken (Pinsel, Ellipse, Lasso, weiche Kante, bei Diafilm nur Filmbelichtung), **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, Filmrolle, dann die übrigen Punkte aus dem Auftrag.
 
@@ -106,6 +105,16 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Portra 800** nimmt für +1 und +2 die Profile `_push1` und `_push2` ohne Gamma. Sie halten das Mittelgrau, die Näherung der anderen Filme dunkelt es ab.
 - **Beschreibungen** in `films.ts` sind an Graukeil und Farbtafel gemessen. Mittelgrau ist bei allen Negativfilmen neutral.
 
+## Bearbeiten (E2)
+
+- **Geometrie** (`src/film/geometry.ts`) ist eine Homographie vom Ausschnitt ins Bild. Der Shader liest in `tileExpose` durch sie, auch knapp außerhalb, so scheint Licht von dort herein. Korn entsteht danach je Ergebnispixel. Ohne Änderung läuft der alte, bitgleiche Weg.
+- **Ausschnitt** wird relativ zur Bildmitte in Anteilen der langen Kante gespeichert. So behält er beim Drehen Form und Größe und wird nur um seine Mitte verkleinert.
+- **Während Zuschneiden und Ausrichten** ist der Film einmal auf dem ganzen Bild gerechnet, die Anzeige dreht und verzerrt ihn auf der Grafikkarte. Erst beim Schließen wird mit Ausschnitt neu gerechnet. Beim Ausrichten steht der Rahmen still (Vergrößerung dann auch über 100 %).
+- **Film aus** ist ein eigener Rechenschritt (`tileNeutral`): Belichtung und Ausgabefarbraum, ohne Automatik.
+- **Belichtungsmesser** (`src/film/meter.ts`): Mittel einer Fläche (0,8 % der langen Kante), Ziele L* 30, 50 und 75, gesucht durch das TypeScript-Modell ohne Korn und Halation. Die Marke gibt es nur bei offenem Messer.
+- **Kontaktbogen** wurde bei hohen Bildern zum Streifen, weil jeder gelesene Streifen den vorigen ersetzte.
+- **iPhone-Kennung** `iPhone13,2` ist das iPhone 12, `src/raw/camera.ts` übersetzt.
+
 ## Schwarz-Weiß
 
 - Tri-X 400, HP5 Plus, T-Max 400, Delta 100 und Fomapan 400 sind aus den Datenblättern digitalisiert (`reference/bw/`, Näherung). Double-X und der Printfilm 2302 stammen aus spektrafilms Zweig `dev`. `reference/export_bw.py` schreibt daraus die Tabellen.
@@ -113,6 +122,7 @@ tests/gpu/                 Shader gegen spektrafilm
 - Die Empfindlichkeit ist unter D55 auf Double-X geeicht. Der Empfindlichkeitspunkt (Schleier + 0,1) liegt bei log E = −1,1.
 - Korngröße aus der Körnigkeit (RMS) des Datenblatts: Tri-X 17, T-Max 10, Fomapan 17,5. HP5 (16), Delta 100 (9) und Double-X (14) sind geschätzt.
 - Push und Pull nutzen echte Entwicklungszeiten: Tri-X −1 bis +2, T-Max −1 bis +1, Fomapan 0 bis +2, Double-X −1 bis +2. Sonst die Gamma-Näherung.
+- Zweites Papier „Multigrade Fotopapier“, Gradation 2 aus dem Diagramm abgelesen (Näherung).
 - „Gradation“ ersetzt die Druckfarbe und dreht die Papierkurve um das Mittelgrau.
 - Ohne Vergleich mit spektrafilm, dessen stabiler Stand kein Schwarz-Weiß hat. `tests/unit/bw.test.ts` prüft Neutralität, Mittelgrau, Anstieg, Push und Gradation.
 

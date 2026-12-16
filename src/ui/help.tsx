@@ -28,6 +28,16 @@ export const HELP = {
   halationSize: 'Wie weit der Schein um helle Lichter reicht.',
   boost:
     'Wo der Sensor ausgebrannt ist, fehlt die wahre Helligkeit. Die App schätzt sie, damit Lampen genug Licht für einen Schein haben. Ohne ausgebrannte Stellen ändert sich nichts.',
+  exposureOff:
+    'Macht das Foto heller oder dunkler. Ohne Film ist das eine reine Aufhellung der RAW-Daten.',
+  aspect:
+    'Form des Ausschnitts. „Frei“ lässt jede Seite einzeln ziehen, die anderen halten ihr Verhältnis.',
+  angle:
+    'Richtet schiefe Horizonte gerade. Leere Ecken werden automatisch weggeschnitten.',
+  vertical:
+    'Gegen stürzende Linien. Plus zieht den oberen Rand auseinander, hohe Häuser stehen dann wieder gerade.',
+  horizontal:
+    'Für schräg fotografierte Fassaden. Plus zieht den rechten Rand auseinander, Minus staucht ihn.',
   sharpen: 'Nachschärfen beim Scannen. Höhere Werte betonen Kanten und auch das Korn.',
 };
 

@@ -25,6 +25,13 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 }
 ```
 
+## Aufbau seit E2
+
+- Oben drei Reiter, „Öffnen“, „Film“ und „Bearbeiten“. Der Kontaktbogen sitzt neben der Filmauswahl.
+- „Bearbeiten“ hat Filmschalter, Belichtung, Belichtungsmesser, Zuschneiden, Drehen und Perspektive, Rückgängig.
+- Am Handy bleibt beim Scrollen ein Streifen von rund 8 mm mit der Bildmitte oben stehen.
+- Anfasser sind weiße Quadrate mit dunklem Rand und 44 px Trefferfläche.
+
 ## Regeln
 
 - Kantig und fein. Radien 2 und 4 px, Linien 1 px, Reglerbahn 2 px mit schmalem Knopf.

@@ -119,7 +119,7 @@ header {
 }
 
 h1 {
-  margin-right: auto;
+  margin-right: 16px;
   font-size: 20px;
   font-weight: 600;
 }
@@ -626,9 +626,8 @@ dd {
 }
 
 .sheet[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  display: block;
+  overflow-y: auto;
   animation: appear 200ms ease-out;
 }
 
@@ -663,8 +662,9 @@ dd {
 }
 
 .sheet li button {
-  flex-direction: column;
+  display: block;
   width: 100%;
+  height: auto;
   padding: 8px;
   border-color: transparent;
   white-space: normal;
@@ -676,18 +676,23 @@ dd {
 }
 
 .frame {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  aspect-ratio: 4 / 3;
+  display: block;
+  margin-bottom: 8px;
   color: var(--text-muted);
   font-weight: 400;
+  text-align: center;
 }
 
+.frame > span {
+  display: block;
+  padding: 24px 0;
+}
+
+/* Die Höhe folgt dem Bild, auch bei Hochformat. */
 .frame canvas {
-  max-width: 100%;
-  max-height: 100%;
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 /* ---- Neue Version -------------------------------------------------------- */
@@ -712,25 +717,14 @@ dd {
   display: none;
 }
 
-@media (max-width: 439px) {
-  /* Platz für Öffnen und Exportieren, der Name bleibt für Screenreader. */
+@media (max-width: 599px) {
+  /* Platz für Reiter und Exportieren, der Name bleibt für Screenreader. */
   .app[data-open='true'] h1 {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-}
-
-@media (max-width: 599px) {
-  .compact {
-    width: var(--tap);
-    padding: 0;
-  }
-
-  .compact span {
-    display: none;
   }
 }
 
@@ -813,6 +807,15 @@ dd {
 /* ---- Handy quer: Foto über die volle Höhe, rechts Knöpfe und Regler ------ */
 
 @media (orientation: landscape) and (max-height: 540px) {
+  /* In der schmalen Spalte ist nur für die kurze Beschriftung Platz. */
+  header button .long {
+    display: none;
+  }
+
+  header button .short {
+    display: inline;
+  }
+
   .app[data-open='true'] {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 360px;
@@ -834,15 +837,6 @@ dd {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-
-  .compact {
-    width: var(--tap);
-    padding: 0;
-  }
-
-  .compact span {
-    display: none;
   }
 
   .app[data-open='true'] main {
@@ -938,4 +932,237 @@ summary::after {
 
 details[open] > summary::after {
   transform: rotate(225deg);
+}
+
+/* ---- Bearbeiten ---------------------------------------------------------- */
+
+.edit,
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.edit h2 {
+  font-size: 16px;
+}
+
+.switch,
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Passt ein Text nicht daneben, rückt sein Knopf in die nächste Zeile. */
+.row {
+  flex-wrap: wrap;
+}
+
+.row > * {
+  flex: 1 1 auto;
+}
+
+.select .row select {
+  width: auto;
+}
+
+.switch {
+  min-height: var(--tap);
+  cursor: pointer;
+}
+
+.switch input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+button.help[aria-pressed='true'],
+.zoom button[aria-pressed='true'] {
+  border-color: transparent;
+}
+
+.zoom[data-hidden='true'] {
+  visibility: hidden;
+}
+
+/* Platz für die Anfasser am Rand. */
+.stage[data-tool='crop'] .viewer {
+  inset: 24px;
+}
+
+.stage[data-tool='meter'] .surface {
+  cursor: crosshair;
+}
+
+.surface {
+  position: relative;
+}
+
+.crop,
+.crop svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.crop .void {
+  fill: var(--bg);
+}
+
+.crop .shade {
+  fill: rgb(22 22 22 / 0.65);
+}
+
+.crop .grid {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.35);
+}
+
+.crop .frame-outline {
+  fill: none;
+  stroke: #000;
+  stroke-width: 3;
+}
+
+.crop .frame-line {
+  fill: none;
+  stroke: #fff;
+}
+
+/* 44 px Trefferfläche, sichtbar ein kleines Quadrat. */
+.crop button.handle {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  translate: -50% -50%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.crop button.handle::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  background: #fff;
+  outline: 1px solid #000;
+}
+
+.crop button.handle.area {
+  translate: none;
+  cursor: move;
+}
+
+.crop button.handle.area::after {
+  content: none;
+}
+
+.mark {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  translate: -50% -50%;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  outline: 1px solid #000;
+  box-shadow: inset 0 0 0 1px #000;
+  pointer-events: none;
+}
+
+@media (max-width: 359px) {
+  .header-export button {
+    padding: 4px 8px;
+  }
+
+  .header-export button svg {
+    display: none;
+  }
+}
+
+/* ---- Reiter oben ---------------------------------------------------------- */
+
+nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+}
+
+nav button {
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text-muted);
+}
+
+nav button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.film-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.film-row .picker {
+  flex: 1;
+}
+
+button .short {
+  display: none;
+}
+
+@media (max-width: 599px) {
+  header {
+    gap: 4px;
+  }
+
+  button .long {
+    display: none;
+  }
+
+  button .short {
+    display: inline;
+  }
+}
+
+/* ---- Handy hoch: beim Scrollen bleibt ein Streifen der Bildmitte oben ----- */
+
+@media (max-width: 899px) and (min-height: 541px) {
+  .app[data-open='true'] .stage {
+    --stage: 52dvh;
+    /* rund 8 mm */
+    --strip: 52px;
+    height: var(--stage);
+    position: sticky;
+    top: calc(var(--strip) + env(safe-area-inset-top) - var(--stage));
+    z-index: 2;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .stage[data-scrolled] {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stage[data-scrolled] .zoom {
+    visibility: hidden;
+  }
+}
+
+/* Das Raster beim Ausrichten fängt keine Zeiger ab. */
+.crop.align {
+  pointer-events: none;
 }

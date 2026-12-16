@@ -24,6 +24,7 @@ import export_data as base
 
 SOURCE = Path(__file__).parent / "bw"
 PAPER = "kodak_2302"
+PHOTO_PAPER = "ilford_multigrade"
 NORMAL = 2  # Spalte der normalen Entwicklungszeit in den Profilen von spektrafilm
 FOG = 0.03  # Grundschleier des Korns, wie bei den Farbfilmen
 UNIFORMITY = 0.98
@@ -161,7 +162,7 @@ def export() -> list[str]:
             "couplerMatrix": np.zeros((3, 3)).tolist(),
             "channelDensity": np.full((81, 3), 1 / 3).tolist(),
             "baseDensity": base.clean(film["base"]),
-            "neutralFilters": {PAPER: [0.0, 0.0, 0.0]},
+            "neutralFilters": {PAPER: [0.0, 0.0, 0.0], PHOTO_PAPER: [0.0, 0.0, 0.0]},
             "viewingIlluminant": illuminant.tolist(),
             "xyzToOutput": to_output,
             "antihalation": "strong",
@@ -200,7 +201,18 @@ def export_paper() -> None:
     data = profile["data"]
     log_exposure = np.asarray(data["log_exposure"], dtype=float)
     curve = np.nan_to_num(column(data["density_curves"], NORMAL))
-    base_density = column(data["base_density"], NORMAL)
+    write_paper(PAPER, profile["info"]["name"], profile, log_exposure, curve,
+                column(data["base_density"], NORMAL))
+    # Fotopapier: die Kurve aus dem Datenblatt (Näherung). Die Empfindlichkeit
+    # stammt vom 2302, bei einem neutralen Silbernegativ ändert sie nichts.
+    measured = load("paper_multigrade.json")
+    density = np.interp(log_exposure, measured["logExposure"], measured["density"])
+    write_paper(PHOTO_PAPER, measured["name"], profile, log_exposure, density - density.min(),
+                np.full(81, density.min()))
+
+
+def write_paper(stock, name, profile, log_exposure, curve, base_density) -> None:
+    data = profile["data"]
     # Mittelgrau soll bei Belichtung 0 auf dem Abzug Mittelgrau sein (18,4 %).
     visible = float(np.nanmean(base_density[4:65]))
     at = float(np.interp(-np.log10(0.184) - visible, np.maximum.accumulate(curve), log_exposure))
@@ -208,9 +220,9 @@ def export_paper() -> None:
     cmfs = np.asarray(base.STANDARD_OBSERVER_CMFS[:])
     xy = base.colour.XYZ_to_xy(illuminant @ cmfs / np.sum(illuminant * cmfs[:, 1]))
     sensitivity = np.nan_to_num(10 ** np.array(data["log_sensitivity"], dtype=float)[:, 0])
-    base.write_json(base.OUT / "paper" / f"{PAPER}.json", {
-        "stock": PAPER,
-        "name": profile["info"]["name"],
+    base.write_json(base.OUT / "paper" / f"{stock}.json", {
+        "stock": stock,
+        "name": name,
         "logExposure": [float(log_exposure[0] - at), float(log_exposure[-1] - at)],
         "sensitivity": np.repeat(sensitivity[:, None], 3, axis=1).tolist(),
         "densityCurves": three(curve),
@@ -218,7 +230,7 @@ def export_paper() -> None:
         "baseDensity": base.clean(base_density),
         "viewingIlluminant": np.asarray(illuminant).tolist(),
         "xyzToOutput": {
-            key: base.colour.XYZ_to_RGB(np.eye(3), base.colour.RGB_COLOURSPACES[name], illuminant=xy).T.tolist()
-            for key, name in base.OUTPUT_SPACES.items()
+            key: base.colour.XYZ_to_RGB(np.eye(3), base.colour.RGB_COLOURSPACES[space], illuminant=xy).T.tolist()
+            for key, space in base.OUTPUT_SPACES.items()
         },
     })

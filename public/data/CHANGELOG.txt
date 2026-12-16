@@ -29,3 +29,5 @@ Schwarz-Weiß (reference/export_bw.py)
   Belichtungsachse auf Mittelgrau verschoben.
 - Die übrigen film/bw_*.json sind eigene Näherungen, digitalisiert aus den
   Datenblättern der Hersteller. Sie stammen nicht von spektrafilm.
+- paper/ilford_multigrade.json ist eine eigene Näherung aus dem Diagramm des
+  Ilford-Datenblatts, die Empfindlichkeit stammt von kodak_2302.

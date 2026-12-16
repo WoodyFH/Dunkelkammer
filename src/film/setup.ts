@@ -3,7 +3,7 @@
  * Kennwerte für Halation, Korn und Farbraumkompression. Hängt an den Reglern
  * und wird nach jeder Änderung neu gerechnet.
  */
-import type { DisplaySpace } from '../color/spaces.ts';
+import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
 import { camConditions, type CamConditions } from './cam16.ts';
 import type { FilmData, HalationPreset, Matrix, OutputData, StockData } from './data.ts';
 import { developSimple, filmRaw, WAVELENGTHS } from './model.ts';
@@ -145,6 +145,8 @@ export interface FilmSetup {
   /** Lange Kante des Films in Mikrometern. */
   longUm: number;
   unsharpAmount: number;
+  /** Arbeitsfarbraum zur Ausgabe, für die Ansicht ohne Film. */
+  neutral: Matrix;
   /** Eine Silberschicht, das Korn ist in allen Kanälen dasselbe. */
   bw: boolean;
   /** Push-Stufe, sie wählt bei manchen Filmen die Kurven. */
@@ -321,6 +323,7 @@ export function prepare(
     gamma: options.pushProfile || development ? 1 : pushGamma(settings.pushStops),
     bw,
     push: settings.pushStops,
+    neutral: [0, 1, 2].map((r) => FROM_REC2020[space].slice(r * 3, r * 3 + 3)) as Matrix,
     direct,
     filmLog: film.logExposure,
     curvesNormalized,
