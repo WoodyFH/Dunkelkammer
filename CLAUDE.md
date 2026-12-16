@@ -14,9 +14,9 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1 und E2.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2 und die Filmrolle.
 - **E3 übriger Bearbeitungsmodus:** Licht, Farbe, Details.
-- Danach Masken (Pinsel, Ellipse, Lasso, weiche Kante, bei Diafilm nur Filmbelichtung), **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, Filmrolle, dann die übrigen Punkte aus dem Auftrag.
+- Danach Masken (Pinsel, Ellipse, Lasso, weiche Kante, bei Diafilm nur Filmbelichtung), **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
 
 **Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.
 
@@ -114,6 +114,14 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Belichtungsmesser** (`src/film/meter.ts`): Mittel einer Fläche (0,8 % der langen Kante), Ziele L* 30, 50 und 75, gesucht durch das TypeScript-Modell ohne Korn und Halation. Die Marke gibt es nur bei offenem Messer.
 - **Kontaktbogen** wurde bei hohen Bildern zum Streifen, weil jeder gelesene Streifen den vorigen ersetzte.
 - **iPhone-Kennung** `iPhone13,2` ist das iPhone 12, `src/raw/camera.ts` übersetzt.
+
+## Filmrolle
+
+- `src/roll.ts`: Film, Regler und Filmschalter gelten für die ganze Rolle. Belichtung und Ausschnitt gehören zum Bild. „Eigene Einstellungen“ löst ein Foto aus der Rolle.
+- Immer nur ein `Developer` ist aktiv, beim Wechsel wird das Grafikgerät freigegeben. So liegt nie mehr als ein Bild in voller Auflösung im Speicher.
+- „Alle exportieren“ geht die Fotos der Reihe nach durch und überspringt fertige, „Rest exportieren“ setzt fort. Am Touch-Gerät wird in Portionen zu 10 über das Teilen-Menü gesichert.
+- Rückfrage vor dem Verwerfen, sobald ein Foto so noch nicht exportiert ist. Das Neuladen fragt nur bei geänderten.
+- Der einfarbige Rahmen ums Foto kam von der automatischen Wahl der Mip-Stufe am Bildrand. Die Anzeige bestimmt die Stufe jetzt selbst.
 
 ## Schwarz-Weiß
 

@@ -32,6 +32,10 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 - Am Handy bleibt beim Scrollen ein Streifen von rund 8 mm mit der Bildmitte oben stehen.
 - Anfasser sind weiße Quadrate mit dunklem Rand und 44 px Trefferfläche.
 
+## Mehrere Fotos
+
+Unter dem Foto eine schmale Leiste mit kleinen Bildern, „+“, „×“ und „Alle exportieren“. Ein Haken zeigt exportierte, ein gelber Punkt eigene Einstellungen. Der Kontaktbogen richtet die Spaltenzahl nach dem Format des Fotos. Über der Zeichenfläche der normale Zeiger, beim Vergrößern die Hand. Während des Ladens läuft ein Band unter dem Hinweis.
+
 ## Bewegung
 
 Level „dezent“. Bewegung antwortet auf eine Geste oder macht einen Wechsel verständlich. Mit „Bewegung reduzieren“ entfällt alles.

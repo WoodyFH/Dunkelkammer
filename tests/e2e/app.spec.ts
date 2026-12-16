@@ -386,6 +386,8 @@ test('Alle Testdateien, dazu schmale Breiten', async ({ page }) => {
   await page.goto('/');
   for (const [index, name] of files.entries()) {
     await page.locator('input[type=file]').setInputFiles(`testdata/${name}`);
+    // Das vorige ist nicht exportiert, also kommt die Rückfrage.
+    if (index > 0) await page.getByRole('button', { name: 'Verwerfen und neu öffnen' }).click();
     await expect(fact(page, 'Datei')).toHaveText(name, { timeout: 60_000, useInnerText: false });
     await expect(stage(page)).toHaveAttribute('data-resolution', 'preview', { timeout: 60_000 });
     await page.screenshot({ path: `test-results/bild-${index}.png` });

@@ -44,7 +44,11 @@ fn encode(c: vec3f) -> vec3f {
   let at = u.origin + position.xy / u.scale;
   let q = u.map * vec3f(at, 1.0);
   let uv = q.xy / q.z;
-  let linear = textureSample(image, samp, uv).rgb;
+  // Die Verkleinerungsstufe selbst bestimmen: Am Bildrand verrechnet sich die
+  // Grafikkarte sonst und nimmt die kleinste, das gäbe einen einfarbigen Rahmen.
+  let dims = vec2f(textureDimensions(image));
+  let step = length(vec2f(u.map[0].x * dims.x, u.map[0].y * dims.y)) / u.scale;
+  let linear = textureSampleLevel(image, samp, uv, log2(max(step, 1.0))).rgb;
   if (any(at < vec2f(0.0)) || any(at > u.imageSize)
     || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
     return vec4f(0.0);
@@ -649,6 +653,7 @@ export class Renderer {
       this.fade = null;
       this.engine?.destroy();
       this.engine = null;
+      this.device.destroy();
     });
   }
 }

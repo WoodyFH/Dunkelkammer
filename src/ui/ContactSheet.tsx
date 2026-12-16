@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { GROUPS, type Film } from '../film/films.ts';
 
 interface Props {
@@ -8,13 +8,15 @@ interface Props {
   current: string;
   /** Fertige Bilder je Film, sobald gerechnet. */
   images: Record<string, ImageData>;
+  /** Breite zu Höhe des Fotos, danach richten sich die Spalten. */
+  aspect: number;
   /** `image` ist das angetippte Bild, für den Übergang. */
   onChoose: (id: string, image: HTMLCanvasElement | null) => void;
   onClose: () => void;
 }
 
 /** Dasselbe Foto klein auf allen Filmen. Antippen wählt den Film. */
-export function ContactSheet({ open, films, current, images, onChoose, onClose }: Props) {
+export function ContactSheet({ open, films, current, images, aspect, onChoose, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -23,8 +25,16 @@ export function ContactSheet({ open, films, current, images, onChoose, onClose }
     else if (!open && element.open) element.close();
   }, [open]);
 
+  // Jedes Bild bekommt etwa gleich viel Fläche: hohe Fotos mehr Spalten,
+  // breite weniger. Auf schmalen Schirmen ist die Fläche kleiner.
+  const edge = window.innerWidth < 600 ? 125 : 240;
+  const style = {
+    '--aspect': aspect,
+    '--cell': `${Math.round(edge * Math.sqrt(aspect))}px`,
+  } as CSSProperties;
+
   return (
-    <dialog ref={dialog} className="sheet" aria-labelledby="sheet-title" onClose={onClose}>
+    <dialog style={style} ref={dialog} className="sheet" aria-labelledby="sheet-title" onClose={onClose}>
       <div className="sheet-head">
         <h2 id="sheet-title">Kontaktbogen</h2>
         <button type="button" className="icon" aria-label="Schließen" onClick={onClose}>
@@ -69,7 +79,7 @@ function Frame({ image }: { image: ImageData | undefined }) {
 
   return (
     <span className="frame">
-      {image ? <canvas ref={canvas} aria-hidden="true" /> : <span>Wird belichtet</span>}
+      {image ? <canvas ref={canvas} aria-hidden="true" /> : <span className="waiting">Wird belichtet</span>}
     </span>
   );
 }

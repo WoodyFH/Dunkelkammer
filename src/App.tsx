@@ -1,5 +1,13 @@
 import { Check, Download, FolderOpen, LayoutGrid, Share } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from 'react';
 import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
@@ -24,6 +32,18 @@ import { AlignGrid, CropOverlay } from './view/CropOverlay.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
 import { previewLevel, type Look, type Picture, type Stage } from './view/renderer.ts';
 import { Thumbnail } from './view/Thumbnail.tsx';
+import {
+  isEdited,
+  isUnsaved,
+  newPhoto,
+  signature,
+  START_LOOK,
+  thumbnailOf,
+  type Photo,
+  type RollLook,
+} from './roll.ts';
+import { ConfirmDialog } from './ui/ConfirmDialog.tsx';
+import { RollBar, type Batch } from './ui/RollBar.tsx';
 import { useStrip } from './view/useStrip.ts';
 import { growInto } from './view/motion.ts';
 
@@ -109,39 +129,186 @@ function makeLook(
   };
 }
 
-export function App() {
-  const [file, setFile] = useState<{ file: File; id: number } | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const open = useCallback(() => input.current?.click(), []);
+/** Am Touch-Gerät nach so vielen Fotos sichern, sonst wird der Speicher knapp. */
+const SHARE_AT = 10;
 
-  const choose = (chosen: File | undefined) => {
-    if (chosen) setFile((before) => ({ file: chosen, id: (before?.id ?? 0) + 1 }));
+const touch = () => window.matchMedia('(pointer: coarse)').matches && !!navigator.share;
+
+export function App() {
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [active, setActive] = useState(0);
+  const [shared, setShared] = useState<RollLook>(START_LOOK);
+  const [editing, setEditing] = useState(false);
+  const [batch, setBatch] = useState<Batch | null>(null);
+  /** Gewählte Dateien oder ein Foto, das auf die Rückfrage warten. */
+  const [asking, setAsking] = useState<{ files: File[] } | { remove: number } | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const adding = useRef(false);
+  const nextId = useRef(1);
+
+  const pick = useCallback((add: boolean) => {
+    adding.current = add;
+    input.current?.click();
+  }, []);
+
+  const unsaved = photos.filter((photo) => isUnsaved(photo, shared));
+  const paused = batch !== null && batch.waiting.length >= SHARE_AT;
+  const photo = photos.find((p) => p.id === active);
+
+  /** Neue Dateien, dazu oder an Stelle der bisherigen. */
+  const load = (files: File[], add: boolean) => {
+    const fresh = files.map((file) => newPhoto(file, nextId.current++));
+    if (!add) {
+      photos.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
+      setShared(START_LOOK);
+      setEditing(false);
+    }
+    setBatch(null);
+    setAsking(null);
+    setPhotos(add ? [...photos, ...fresh] : fresh);
+    setActive(fresh[0]!.id);
+  };
+
+  const choose = (files: File[]) => {
+    if (files.length === 0) return;
+    if (adding.current) load(files, true);
+    else if (unsaved.length > 0) setAsking({ files });
+    else load(files, false);
+  };
+
+  const remove = (id: number) => {
+    const index = photos.findIndex((p) => p.id === id);
+    const rest = photos.filter((p) => p.id !== id);
+    const gone = photos[index]?.thumb;
+    if (gone) URL.revokeObjectURL(gone);
+    setPhotos(rest);
+    setAsking(null);
+    if (rest.length) setActive(rest[Math.min(index, rest.length - 1)]!.id);
+  };
+
+  const update = useCallback((id: number, change: (photo: Photo) => Partial<Photo>) => {
+    setPhotos((all) => all.map((p) => (p.id === id ? { ...p, ...change(p) } : p)));
+  }, []);
+
+  // Die kleinen Bilder der Leiste, eines nach dem anderen.
+  const missing = photos.length > 1 ? photos.find((p) => p.thumb === undefined) : undefined;
+  useEffect(() => {
+    if (!missing) return;
+    let gone = false;
+    void thumbnailOf(missing.file).then((thumb) => {
+      // Eine leere Angabe heißt: versucht, aber kein Bild vorhanden.
+      if (!gone) update(missing.id, () => ({ thumb: thumb ?? '' }));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [missing?.id, update]);
+
+  // Schließen oder Neuladen fragt nach, solange etwas nicht exportiert ist.
+  const dirty = photos.some((p) => isEdited(p, shared));
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  // ---- Alle exportieren ----
+  const exportAll = () => {
+    const queue = photos.filter((p) => p.saved !== signature(p, p.own ?? shared)).map((p) => p.id);
+    if (!queue.length) return;
+    setBatch({ queue, total: queue.length, waiting: [], failed: 0 });
+    setEditing(false);
+    setActive(queue[0]!);
+  };
+
+  const batchResult = (file: File | null) => {
+    if (!batch) return;
+    const queue = batch.queue.slice(1);
+    let waiting = batch.waiting;
+    if (file && touch()) waiting = [...waiting, file];
+    else if (file) download(file);
+    const next = { ...batch, queue, waiting, failed: batch.failed + (file ? 0 : 1) };
+    setBatch(queue.length === 0 && waiting.length === 0 ? null : next);
+    if (queue.length && waiting.length < SHARE_AT) setActive(queue[0]!);
+  };
+
+  const saveWaiting = async () => {
+    if (!batch) return;
+    try {
+      await navigator.share({ files: batch.waiting });
+    } catch (reason) {
+      if ((reason as Error).name === 'AbortError') return;
+      batch.waiting.forEach(download);
+    }
+    setBatch(batch.queue.length ? { ...batch, waiting: [] } : null);
+    if (batch.queue.length) setActive(batch.queue[0]!);
   };
 
   const drop = (event: DragEvent) => {
     event.preventDefault();
-    choose(event.dataTransfer.files[0]);
+    adding.current = false;
+    choose([...event.dataTransfer.files]);
   };
+
+  const roll =
+    photos.length > 1 ? (
+      <RollBar
+        photos={photos}
+        shared={shared}
+        active={active}
+        batch={batch}
+        paused={paused}
+        onSelect={setActive}
+        onAdd={() => pick(true)}
+        onRemove={() =>
+          photo && (isUnsaved(photo, shared) ? setAsking({ remove: photo.id }) : remove(photo.id))
+        }
+        onExportAll={exportAll}
+        onCancel={() => setBatch(null)}
+        onSave={() => void saveWaiting()}
+      />
+    ) : null;
 
   return (
     <div
       className="app"
-      data-open={file !== null}
+      data-open={photo !== undefined}
+      data-roll={roll !== null || undefined}
       onDragOver={(event) => event.preventDefault()}
       onDrop={drop}
     >
       <input
         ref={input}
         type="file"
+        multiple
         hidden
         onChange={(event) => {
-          choose(event.target.files?.[0]);
+          choose([...(event.target.files ?? [])]);
           event.target.value = '';
         }}
       />
 
-      {file ? (
-        <Developer key={file.id} file={file.file} onOpen={open} />
+      {photo ? (
+        <Developer
+          key={photo.id}
+          photo={photo}
+          look={photo.own ?? shared}
+          onLook={(change) => {
+            if (photo.own) update(photo.id, (p) => ({ own: change(p.own!) }));
+            else setShared(change);
+          }}
+          onPhoto={(change) => update(photo.id, change)}
+          editing={editing}
+          onEditing={setEditing}
+          onOpen={() => pick(false)}
+          onAdd={() => pick(true)}
+          count={photos.length}
+          onOwn={(own) => update(photo.id, () => ({ own: own ? shared : undefined }))}
+          roll={roll}
+          batch={batch !== null && batch.queue[0] === photo.id && !paused}
+          onBatchResult={batchResult}
+        />
       ) : (
         <>
           <header>
@@ -149,7 +316,7 @@ export function App() {
           </header>
           <main className="empty">
             <p>Entwickelt RAW-Fotos wie echten Film, komplett auf deinem Gerät.</p>
-            <button type="button" className="primary" onClick={open}>
+            <button type="button" className="primary" onClick={() => pick(false)}>
               <FolderOpen aria-hidden="true" size={20} strokeWidth={1.5} />
               RAW-Datei öffnen
             </button>
@@ -157,6 +324,31 @@ export function App() {
           </main>
         </>
       )}
+      <ConfirmDialog
+        open={asking !== null}
+        title="Noch nicht gespeichert"
+        text={
+          asking && 'remove' in asking
+            ? 'Dieses Foto ist noch nicht exportiert.'
+            : unsaved.length === 1
+              ? 'Ein Foto ist noch nicht exportiert.'
+              : `${unsaved.length} Fotos sind noch nicht exportiert.`
+        }
+        keep={
+          asking && 'files' in asking
+            ? { label: 'Behalten und dazulegen', action: () => load(asking.files, true) }
+            : undefined
+        }
+        discard={{
+          label: asking && 'remove' in asking ? 'Trotzdem entfernen' : 'Verwerfen und neu öffnen',
+          action: () => {
+            if (!asking) return;
+            if ('remove' in asking) remove(asking.remove);
+            else load(asking.files, false);
+          },
+        }}
+        onCancel={() => setAsking(null)}
+      />
       <UpdateNotice />
     </div>
   );
@@ -202,8 +394,30 @@ function download(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** Eine Datei: Vorschaubild, Vorschau, Regler, volle Auflösung und Export. */
-function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
+interface DeveloperProps {
+  photo: Photo;
+  /** Die für dieses Foto geltenden Einstellungen. */
+  look: RollLook;
+  onLook: (change: (look: RollLook) => RollLook) => void;
+  onPhoto: (change: (photo: Photo) => Partial<Photo>) => void;
+  editing: boolean;
+  onEditing: (editing: boolean) => void;
+  onOpen: () => void;
+  onAdd: () => void;
+  /** Zahl der Fotos in der Rolle. */
+  count: number;
+  onOwn: (own: boolean) => void;
+  roll: ReactNode;
+  /** Von selbst exportieren und das Ergebnis melden. */
+  batch: boolean;
+  onBatchResult: (file: File | null) => void;
+}
+
+/** Ein Foto: Vorschaubild, Vorschau, Regler, volle Auflösung und Export. */
+function Developer(props: DeveloperProps) {
+  const { photo: item, onLook, onPhoto, editing, onOpen, roll, batch } = props;
+  const rollLook = props.look;
+  const file = item.file;
   const [thumbnail, setThumbnail] = useState<{ jpeg: Uint8Array<ArrayBuffer>; flip: number }>();
   const [developed, setDeveloped] = useState<Developed>();
   const [shown, setShown] = useState<Stage>();
@@ -219,6 +433,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     images: {},
   });
   const photo = useRef<PhotoControls>(null);
+  const batchStarted = useRef(false);
   /** Anteil des laufenden Exports, null solange es keinen Zwischenstand gibt. */
   const [progress, setProgress] = useState<number | null>(null);
   const [justExported, setJustExported] = useState(false);
@@ -245,9 +460,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   }, [justExported]);
 
   // ---- Film und Regler -------------------------------------------------
-  const [filmId, setFilmId] = useState(FILMS[0]!.id);
+  const { filmId, chosen, filmOn } = rollLook;
   const film = FILMS.find((f) => f.id === filmId)!;
-  const [chosen, setChosen] = useState<Record<string, Partial<Settings>>>({});
   const profile = profileOf(film, chosen[film.id]?.pushStops ?? 0);
   const paper = paperOf(film, chosen[film.id]);
   const [stock, setStock] = useState<{ id: string; key: string; data: StockData }>();
@@ -275,9 +489,10 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const data = stock?.id === film.id ? stock.data : undefined;
   const current = stock?.id === film.id && stock.key === stockKey;
   const standard = useMemo(() => data && standardOf(film, data), [data, film]);
+  // Belichtet wird jedes Bild für sich, alles andere gilt für die Rolle.
   const settings = useMemo(
-    () => standard && { ...standard, ...chosen[film.id] },
-    [standard, chosen, film],
+    () => standard && { ...standard, ...chosen[film.id], exposureEv: item.exposureEv },
+    [standard, chosen, film, item.exposureEv],
   );
 
   const info = developed?.info;
@@ -292,11 +507,13 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   );
 
   // ---- Ausschnitt und Bearbeiten ----------------------------------------
-  const [history, setHistory] = useState<Geometry[]>([NO_GEOMETRY]);
+  const history = item.history;
+  const setHistory = (change: (all: Geometry[]) => Geometry[]) =>
+    onPhoto((p) => ({ history: change(p.history) }));
   const geometry = history.at(-1)!;
   const lastEdit = useRef({ key: '', at: 0 });
-  const [filmOn, setFilmOn] = useState(true);
-  const [editing, setEditing] = useState(false);
+  const setFilmOn = (on: boolean) => onLook((l) => ({ ...l, filmOn: on }));
+  const setEditing = props.onEditing;
   const [tool, setTool] = useState<Tool>(null);
   const [freeCorners, setFreeCorners] = useState(false);
   /** Messstelle in Pixeln des ungeschnittenen Bilds. */
@@ -350,12 +567,15 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
 
   const change = (values: Partial<Settings>) => {
     changedAt.current = performance.now();
-    setChosen((all) => ({ ...all, [film.id]: { ...all[film.id], ...values } }));
+    const { exposureEv, ...rest } = values;
+    if (exposureEv !== undefined) onPhoto(() => ({ exposureEv }));
+    if (Object.keys(rest).length === 0) return;
+    onLook((l) => ({ ...l, chosen: { ...l.chosen, [film.id]: { ...l.chosen[film.id], ...rest } } }));
   };
 
   const chooseFilm = (id: string) => {
     changedAt.current = performance.now();
-    setFilmId(id);
+    onLook((l) => ({ ...l, filmId: id }));
   };
 
   // ---- Dekodieren --------------------------------------------------------
@@ -428,9 +648,11 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   );
 
   // ---- Kontaktbogen ------------------------------------------------------
+  const photoExposure = item.exposureEv;
   const openSheet = async () => {
     if (autoEv === undefined || !highlights || !size) return;
     const cut = framing(geometry, size.width, size.height);
+    const exposureEv = photoExposure;
     setSheet({ open: true, images: {} });
     try {
       const items = await Promise.all(
@@ -440,7 +662,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
             profileOf(item, values?.pushStops ?? 0),
             paperOf(item, values),
           );
-          const itemSettings = { ...standardOf(item, stockData), ...values };
+          const itemSettings = { ...standardOf(item, stockData), ...values, exposureEv };
           return {
             id: item.id,
             look: makeLook(item, stockData, itemSettings, autoEv, highlights, cut),
@@ -459,6 +681,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
       setError((reason as Error).message);
     }
   };
+
+  const sheetAspect = useMemo(() => {
+    if (!size) return 1.5;
+    const cut = framing(geometry, size.width, size.height);
+    return cut.width / cut.height;
+  }, [geometry, size]);
 
   const closeSheet = () => {
     photo.current?.closeContactSheet();
@@ -487,6 +715,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         const name = `${file.name.replace(/\.[^.]+$/, '')}-${filmOn ? film.suffix : 'ohne-film'}.jpg`;
         const result = new File([blob], name, { type: 'image/jpeg' });
         setTimings((all) => ({ ...all, export: performance.now() - exportSince }));
+        onPhoto((p) => ({ saved: signature(p, rollLook) }));
+        if (batch) {
+          setExported({ status: 'idle' });
+          props.onBatchResult(result);
+          return;
+        }
         if (!sharing(result)) {
           download(result);
           setJustExported(true);
@@ -501,6 +735,17 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
       gone = true;
     };
   }, [exportSince, fullCurrent, file, film, filmOn]);
+
+  // Beim Sammelexport startet jedes Foto selbst, ein Fehler überspringt es.
+  useEffect(() => {
+    if (!batch || batchStarted.current || !shown || !look) return;
+    batchStarted.current = true;
+    startExport();
+  }, [batch, shown, look]);
+
+  useEffect(() => {
+    if (batch && error) props.onBatchResult(null);
+  }, [batch, error]);
 
   const share = async () => {
     if (exported.status !== 'ready') return;
@@ -654,7 +899,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
               {error}
             </p>
           )}
-          {!developedIn && !error && thumbnail && (
+          {!developedIn && !error && thumbnail && !(shown && framed && !framed.identity) && (
             <Thumbnail {...thumbnail} label={`Vorschaubild von ${file.name}`} />
           )}
           {developed && size && framed && (
@@ -696,8 +941,26 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
           )}
         </section>
 
+        {roll}
+
         <aside>
           <div className="panel" key={editing ? 'edit' : 'film'}>
+          {props.count > 1 && (
+            <label className="switch">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={item.own !== undefined}
+                onChange={(event) => props.onOwn(event.target.checked)}
+              />
+              <span>
+                Eigene Einstellungen{' '}
+                <span className="tag">
+                  {item.own ? 'nur dieses Foto' : 'Film und Regler gelten für alle'}
+                </span>
+              </span>
+            </label>
+          )}
           {editing && settings ? (
             <EditPanel
               geometry={geometry}
@@ -786,6 +1049,11 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
                   <Facts name={file.name} developed={developed} size={size} timings={timings} />
                 </details>
               )}
+              {props.count === 1 && (
+                <button type="button" onClick={props.onAdd}>
+                  Weitere Fotos dazulegen
+                </button>
+              )}
               <About />
             </>
           )}
@@ -799,6 +1067,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         films={FILMS}
         current={filmId}
         images={sheet.images}
+        aspect={size ? sheetAspect : 1.5}
         onChoose={(id, image) => {
           const surface = stage.current?.querySelector('.surface');
           if (image && surface) growInto(image, surface);
