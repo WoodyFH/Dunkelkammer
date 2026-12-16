@@ -53,7 +53,9 @@ WCAG 2.2 AA, sichtbarer Fokus, vollständig per Tastatur bedienbar, Touch-Ziele 
 
 ## Stand
 
-Bis Phase 3 ist es eine Testseite mit Messwerten. Das endgültige Design kommt in Phase 4.
+Phase 3 hat eine schlichte Oberfläche mit Filmwahl, fünf Reglern und Export. Die Messwerte liegen zugeklappt darunter. Das endgültige Design mit Filmleiste aus eigenen Vorschaubildern und Lucide-Icons kommt in Phase 4.
+
+**Regler.** Name, „Standard“ (nur wenn geändert), Zahlenfeld, darunter die Bahn mit einem Strich beim Startwert. Doppeltippen setzt zurück. Am Handy ein Regler zur Zeit über fünf Reiter, ab 900 px alle untereinander.
 
 „Neutral halten“ zeigt, solange gedrückt, die RAW-Entwicklung ohne Film.
 

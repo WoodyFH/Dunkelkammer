@@ -1,4 +1,5 @@
 import { autoExposureEv } from '../film/autoExposure.ts';
+import { findHighlights, type Highlights } from '../film/highlights.ts';
 import { decodeRaw } from './decode.ts';
 import { readCorrections, rotateVignette, type Vignette } from './dng.ts';
 import { rejectNonRaw } from './sniff.ts';
@@ -18,6 +19,7 @@ export interface DecodeResult {
   /** Vorgeschriebene Korrekturen der Datei, die nicht angewandt werden. */
   skipped: string[];
   autoExposureEv: number;
+  highlights: Highlights;
 }
 
 export type DecodeMessage =
@@ -43,15 +45,17 @@ self.onmessage = async (event: MessageEvent<DecodeRequest>) => {
     const corrections = readCorrections(bytes);
     const vignette =
       corrections.vignette && rotateVignette(corrections.vignette, result.info.flip);
+    const highlights = findHighlights(result.image, vignette);
     send(
       {
         type: 'done',
+        highlights,
         ...result,
         vignette,
         skipped: corrections.skipped,
         autoExposureEv: autoExposureEv(result.image, vignette),
       },
-      [result.image.data.buffer],
+      [result.image.data.buffer, highlights.samples.buffer],
     );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

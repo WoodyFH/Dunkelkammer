@@ -1,8 +1,16 @@
+/**
+ * Hält das lineare Bild und die Abzüge als Texturen, rechnet sie nach und zeigt
+ * sie mit Zoom. Die Vorschau entsteht in verkleinerter Auflösung sofort, die
+ * volle Auflösung erst, wenn sie gebraucht wird. Neue Reglerwerte brechen eine
+ * laufende Rechnung in voller Auflösung ab.
+ */
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
-import { FilmProcessor } from '../film/gpu.ts';
+import { FilmEngine, type Boost } from '../film/engine.ts';
 import type { FilmSetup } from '../film/setup.ts';
+import { buildMips, createImageTexture, writeImage } from '../film/texture.ts';
 import { vignetteGain, type Vignette } from '../raw/dng.ts';
 import type { LinearImage } from '../raw/types.ts';
+import { exportJpeg } from './exportJpeg.ts';
 import { origin, type Size, type View } from './viewport.ts';
 
 const SHADER = /* wgsl */ `
@@ -37,26 +45,10 @@ fn encode(c: vec3f) -> vec3f {
 }
 `;
 
-/** Halbiert eine Mip-Stufe im linearen Licht. */
-const MIP_SHADER = /* wgsl */ `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var source: texture_2d<f32>;
-
-struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f }
-
-@vertex fn fullscreen(@builtin(vertex_index) i: u32) -> Out {
-  let corner = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return Out(vec4f(corner * 2.0 - 1.0, 0.0, 1.0), vec2f(corner.x, 1.0 - corner.y));
-}
-
-@fragment fn halve(in: Out) -> @location(0) vec4f {
-  return textureSample(source, samp, in.uv);
-}
-`;
-
-const TEXTURE_FORMAT: GPUTextureFormat = 'rgba16float';
-/** Zeilen je Schreibvorgang, hält den Zwischenpuffer klein. */
-const STRIP = 256;
+/** Längste Kante der Vorschau, höchstens. */
+const PREVIEW_EDGE = 1600;
+/** Kleinbild: lange Kante 36 mm, hier wie in spektrafilm 35 mm. */
+const FILM_LONG_UM = 35_000;
 
 export class NoWebGpu extends Error {}
 
@@ -83,6 +75,23 @@ export type Show = 'film' | 'neutral';
 export interface Picture {
   image: LinearImage;
   vignette: Vignette | null;
+  /** Aus der Dekodierung in voller Auflösung, nicht aus der Vorschau. */
+  complete: boolean;
+}
+
+export interface Look {
+  setup: FilmSetup;
+  boost: Boost;
+}
+
+export type Stage = 'preview' | 'full';
+
+export interface RendererEvents {
+  /** Eine Rechnung beginnt, oder alles ist fertig (null). */
+  onBusy: (stage: Stage | null) => void;
+  /** Ein Abzug ist fertig und kann gezeigt werden. */
+  onRendered: (stage: Stage, ms: number) => void;
+  onError: (message: string) => void;
 }
 
 interface Layer {
@@ -91,20 +100,39 @@ interface Layer {
   uniforms: GPUBuffer;
 }
 
-/** Hält das lineare Bild und den Abzug als Texturen und zeigt sie mit Zoom. */
+const OUT_OF_MEMORY =
+  'Der Grafikspeicher reicht für dieses Bild nicht. Schließ andere Tabs und versuch es noch einmal.';
+
 export class Renderer {
-  private layers: Record<Show, Layer> | null = null;
-  private film: FilmProcessor | null = null;
   private readonly context: GPUCanvasContext;
   private readonly pipeline: GPURenderPipeline;
-  private readonly mipPipeline: GPURenderPipeline;
   private readonly sampler: GPUSampler;
   private readonly toDisplay: Record<Show, number[]>;
+
+  private engine: FilmEngine | null = null;
+  private input: Layer | null = null;
+  private preview: Layer | null = null;
+  private full: Layer | null = null;
+
+  private pendingPicture: { picture: Picture; size: Size } | null = null;
+  private look: Look | null = null;
+  private fullSize: Size = { width: 1, height: 1 };
+  private wantFull = false;
+  private complete = false;
+  private version = 0;
+  private previewVersion = -1;
+  private fullVersion = -1;
+  private abort: AbortController | null = null;
+  private running: Promise<void> | null = null;
+  /** Seit Beginn der laufenden Runde ist etwas Neues gekommen. */
+  private again = false;
+  private destroyed = false;
 
   private constructor(
     private readonly device: GPUDevice,
     canvas: HTMLCanvasElement,
-    space: DisplaySpace,
+    private readonly space: DisplaySpace,
+    private readonly events: RendererEvents,
   ) {
     const context = canvas.getContext('webgpu');
     if (!context) throw new NoWebGpu();
@@ -112,104 +140,194 @@ export class Renderer {
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({ device, format, colorSpace: space, alphaMode: 'premultiplied' });
 
-    const build = (code: string, entry: string, target: GPUTextureFormat) => {
-      const module = device.createShaderModule({ code });
-      return device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module, entryPoint: 'fullscreen' },
-        fragment: { module, entryPoint: entry, targets: [{ format: target }] },
-      });
-    };
-    this.pipeline = build(SHADER, 'show', format);
-    this.mipPipeline = build(MIP_SHADER, 'halve', TEXTURE_FORMAT);
+    const module = device.createShaderModule({ code: SHADER });
+    this.pipeline = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'fullscreen' },
+      fragment: { module, entryPoint: 'show', targets: [{ format }] },
+    });
     this.sampler = device.createSampler({
       magFilter: 'linear',
       minFilter: 'linear',
       mipmapFilter: 'linear',
     });
-    // Der Abzug liegt schon im Ausgabefarbraum, nur das Neutrale wird gewandelt.
+    // Die Abzüge liegen schon im Ausgabefarbraum, nur das Neutrale wird gewandelt.
     this.toDisplay = {
       film: [1, 0, 0, 0, 1, 0, 0, 0, 1],
       neutral: [...FROM_REC2020[space]],
     };
   }
 
-  static async create(canvas: HTMLCanvasElement, space: DisplaySpace): Promise<Renderer> {
-    return new Renderer(await requestDevice(), canvas, space);
+  static async create(
+    canvas: HTMLCanvasElement,
+    space: DisplaySpace,
+    events: RendererEvents,
+  ): Promise<Renderer> {
+    return new Renderer(await requestDevice(), canvas, space, events);
   }
 
   get lost(): Promise<GPUDeviceLostInfo> {
     return this.device.lost;
   }
 
-  /**
-   * Lädt das lineare Bild, rechnet daraus den Abzug und ersetzt die alten
-   * Texturen.
-   */
-  async setImage({ image, vignette }: Picture, setup: FilmSetup): Promise<void> {
-    const { width, height } = image;
-    this.device.pushErrorScope('out-of-memory');
-    this.device.pushErrorScope('validation');
-
-    const neutral = this.createTexture(width, height, GPUTextureUsage.COPY_DST);
-    this.upload(neutral, image, vignette);
-    const film = this.createTexture(width, height, GPUTextureUsage.STORAGE_BINDING);
-    if (this.film) this.film.update(setup);
-    else this.film = await FilmProcessor.create(this.device, setup);
-    await this.film.developImage(neutral, film);
-    this.buildMips(neutral);
-    this.buildMips(film);
-
-    const invalid = await this.device.popErrorScope();
-    const full = await this.device.popErrorScope();
-    if (invalid || full) {
-      neutral.destroy();
-      film.destroy();
-      throw new Error(
-        full
-          ? 'Der Grafikspeicher reicht für dieses Bild nicht. Schließ andere Tabs und versuch es noch einmal.'
-          : `Das Bild ließ sich nicht entwickeln (${invalid!.message}).`,
-      );
-    }
-
-    this.releaseLayers();
-    this.layers = { film: this.layer(film), neutral: this.layer(neutral) };
+  /** Neues Bild, als Vorschau oder in voller Auflösung. `size` ist die volle Größe. */
+  setPicture(picture: Picture, size: Size) {
+    this.pendingPicture = { picture, size };
+    this.abort?.abort();
+    this.start();
   }
 
-  private createTexture(width: number, height: number, usage: number): GPUTexture {
-    return this.device.createTexture({
-      size: [width, height],
-      format: TEXTURE_FORMAT,
-      mipLevelCount: Math.floor(Math.log2(Math.max(width, height))) + 1,
-      usage: usage | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+  setLook(look: Look) {
+    this.look = look;
+    this.version++;
+    this.abort?.abort();
+    this.start();
+  }
+
+  setWantFull(want: boolean) {
+    this.wantFull = want;
+    if (want) this.start();
+  }
+
+  private start() {
+    if (this.destroyed) return;
+    if (this.running) {
+      // Die Runde kann gerade enden, dann würde der Auftrag sonst liegen bleiben.
+      this.again = true;
+      return;
+    }
+    this.again = false;
+    let failed = false;
+    this.running = this.work()
+      .catch((error: Error) => {
+        failed = true;
+        this.events.onError(error.message);
+      })
+      .finally(() => {
+        this.running = null;
+        if (this.destroyed) return;
+        if (this.again && !failed) this.start();
+        else this.events.onBusy(null);
+      });
+  }
+
+  /** Arbeitet ab, was aussteht: erst das Bild, dann Vorschau, dann volle Auflösung. */
+  private async work() {
+    while (!this.destroyed) {
+      if (this.pendingPicture) {
+        await this.load();
+        continue;
+      }
+      if (!this.input || !this.look) return;
+      const { setup, boost } = this.look;
+      const version = this.version;
+      const source = this.input.texture;
+      const sourcePixelUm = FILM_LONG_UM / Math.max(source.width, source.height);
+      const fullPixelUm = FILM_LONG_UM / Math.max(this.fullSize.width, this.fullSize.height);
+
+      const stale = this.previewVersion !== version;
+      if (!stale && !(this.wantFull && this.complete && this.fullVersion !== version)) return;
+
+      this.events.onBusy(stale ? 'preview' : 'full');
+      const start = performance.now();
+      if (this.engine) this.engine.update(setup);
+      else this.engine = await FilmEngine.create(this.device, setup);
+
+      const level = stale ? previewLevel(source) : 0;
+      // Passt die vorhandene Textur nicht, wird in eine neue gerechnet und erst
+      // danach getauscht. So bleibt das alte Bild bis dahin sichtbar.
+      const layer = this.target(stale ? this.preview : this.full, source, level);
+      this.abort = new AbortController();
+      try {
+        await this.checked(() =>
+          this.engine!.render({
+            source,
+            level,
+            sourcePixelUm,
+            fullPixelUm,
+            target: layer.texture,
+            boost,
+            grain: true,
+            glare: true,
+            // Die Vorschau läuft immer zu Ende, sonst sieht man beim Ziehen nichts.
+            signal: stale ? undefined : this.abort!.signal,
+          }),
+        );
+      } catch (error) {
+        if (layer !== this.preview && layer !== this.full) this.release(layer);
+        if (this.abort.signal.aborted) continue;
+        throw error;
+      }
+      buildMips(this.device, layer.texture);
+      await this.device.queue.onSubmittedWorkDone();
+      if (stale) {
+        if (this.preview !== layer) this.release(this.preview);
+        this.preview = layer;
+        this.previewVersion = version;
+      } else {
+        if (this.full !== layer) this.release(this.full);
+        this.full = layer;
+        this.fullVersion = version;
+      }
+      if (this.destroyed) return;
+      this.events.onRendered(stale ? 'preview' : 'full', performance.now() - start);
+    }
+  }
+
+  private async checked(run: () => Promise<unknown>) {
+    this.device.pushErrorScope('out-of-memory');
+    this.device.pushErrorScope('validation');
+    let failure: unknown;
+    try {
+      await run();
+    } catch (error) {
+      failure = error;
+    }
+    const invalid = await this.device.popErrorScope();
+    const full = await this.device.popErrorScope();
+    if (failure) throw failure;
+    if (full) throw new Error(OUT_OF_MEMORY);
+    if (invalid) throw new Error(`Das Bild ließ sich nicht entwickeln (${invalid.message}).`);
+  }
+
+  private async load() {
+    const { picture, size } = this.pendingPicture!;
+    this.pendingPicture = null;
+    const { image, vignette } = picture;
+    // Der alte Abzug der Vorschau bleibt sichtbar, bis der neue gerechnet ist.
+    this.release(this.input);
+    this.release(this.full);
+    this.input = this.full = null;
+    this.previewVersion = this.fullVersion = -1;
+    this.fullSize = size;
+    this.complete = picture.complete;
+
+    await this.checked(async () => {
+      const texture = createImageTexture(
+        this.device,
+        image.width,
+        image.height,
+        GPUTextureUsage.COPY_DST,
+      );
+      const gain = vignette && vignetteGain(vignette, image.width, image.height);
+      writeImage(this.device, texture, image.data, 1 / 65535, gain);
+      buildMips(this.device, texture);
+      this.input = this.layer(texture);
     });
   }
 
-  /** Schreibt in Streifen, die Randaufhellung wird dabei gleich eingerechnet. */
-  private upload(texture: GPUTexture, image: LinearImage, vignette: Vignette | null) {
-    const { width, height, data } = image;
-    const gain = vignette && vignetteGain(vignette, width, height);
-    const strip = new Float16Array(width * Math.min(STRIP, height) * 4);
-    for (let top = 0; top < height; top += STRIP) {
-      const rows = Math.min(STRIP, height - top);
-      let from = top * width * 3;
-      let to = 0;
-      for (let y = top; y < top + rows; y++) {
-        for (let x = 0; x < width; x++) {
-          const scale = gain ? gain(x, y) / 65535 : 1 / 65535;
-          strip[to++] = data[from++]! * scale;
-          strip[to++] = data[from++]! * scale;
-          strip[to++] = data[from++]! * scale;
-          strip[to++] = 1;
-        }
-      }
-      this.device.queue.writeTexture(
-        { texture, origin: [0, top] },
-        strip,
-        { bytesPerRow: width * 8 },
-        [width, rows],
-      );
-    }
+  private target(existing: Layer | null, source: GPUTexture, level: number): Layer {
+    const width = Math.max(1, source.width >> level);
+    const height = Math.max(1, source.height >> level);
+    if (existing?.texture.width === width && existing.texture.height === height) return existing;
+    return this.layer(
+      createImageTexture(
+        this.device,
+        width,
+        height,
+        GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
+      ),
+    );
   }
 
   private layer(texture: GPUTexture): Layer {
@@ -228,57 +346,31 @@ export class Renderer {
     return { texture, bindGroup, uniforms };
   }
 
-  private releaseLayers() {
-    for (const layer of Object.values(this.layers ?? {})) {
-      layer.texture.destroy();
-      layer.uniforms.destroy();
-    }
-    this.layers = null;
+  private release(layer: Layer | null) {
+    layer?.texture.destroy();
+    layer?.uniforms.destroy();
   }
 
-  private buildMips(texture: GPUTexture) {
-    const levels = texture.mipLevelCount;
-    const encoder = this.device.createCommandEncoder();
-    for (let level = 1; level < levels; level++) {
-      const source = texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 });
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      pass.setPipeline(this.mipPipeline);
-      pass.setBindGroup(
-        0,
-        this.device.createBindGroup({
-          layout: this.mipPipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: this.sampler },
-            { binding: 1, resource: source },
-          ],
-        }),
-      );
-      pass.draw(3);
-      pass.end();
-    }
-    this.device.queue.submit([encoder.finish()]);
+  /** Volle Auflösung, sofern sie zu den aktuellen Reglern passt. */
+  get fullReady(): boolean {
+    return !!this.full && this.fullVersion === this.version;
   }
 
   /**
-   * Zeichnet den Ausschnitt. `full` ist die Bildgröße in voller Auflösung, die
+   * Zeichnet den Ausschnitt. `size` ist die Bildgröße in voller Auflösung, die
    * Textur darf kleiner sein (Vorschau).
    */
-  draw(view: View, full: Size, show: Show) {
-    const layer = this.layers?.[show];
+  draw(view: View, size: Size, show: Show) {
+    // Liegt die volle Auflösung vor, zeigt sie jede Zoomstufe, mit demselben
+    // Korn wie im Export.
+    const film = this.fullReady ? this.full : this.preview;
+    const layer = show === 'neutral' ? this.input : film;
     if (!layer) return;
     const surface = this.context.canvas;
     const corner = origin(view, surface);
     // Uniforms: Ecke, Bildgröße, Maßstab, dann die Matrix ab Float 8.
     const data = new Float32Array(20);
-    data.set([corner.x, corner.y, full.width, full.height, view.scale]);
+    data.set([corner.x, corner.y, size.width, size.height, view.scale]);
     const m = this.toDisplay[show];
     for (let column = 0; column < 3; column++) {
       for (let row = 0; row < 3; row++) data[8 + column * 4 + row] = m[row * 3 + column]!;
@@ -303,9 +395,29 @@ export class Renderer {
     this.device.queue.submit([encoder.finish()]);
   }
 
-  destroy() {
-    this.releaseLayers();
-    this.film?.destroy();
-    this.film = null;
+  /** JPEG in voller Auflösung. Nur gültig, wenn `fullReady` stimmt. */
+  async exportJpeg(): Promise<Blob> {
+    if (!this.fullReady) throw new Error('Die volle Auflösung ist noch nicht fertig.');
+    return exportJpeg(this.device, this.full!.texture, this.space);
   }
+
+  destroy() {
+    this.destroyed = true;
+    this.abort?.abort();
+    void (this.running ?? Promise.resolve()).finally(() => {
+      this.release(this.input);
+      this.release(this.preview);
+      this.release(this.full);
+      this.input = this.preview = this.full = null;
+      this.engine?.destroy();
+      this.engine = null;
+    });
+  }
+}
+
+/** Erste Mip-Stufe, die in die Vorschau passt. */
+export function previewLevel(source: { width: number; height: number }): number {
+  let level = 0;
+  while (Math.max(source.width, source.height) >> level > PREVIEW_EDGE) level++;
+  return level;
 }

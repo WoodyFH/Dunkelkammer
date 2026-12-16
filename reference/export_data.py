@@ -24,7 +24,9 @@ from spektrafilm.model.couplers import (
     compute_dir_couplers_matrix,
 )
 from spektrafilm.model.illuminants import standard_illuminant
+from spektrafilm.runtime.params_builder import _HALATION_PRESETS
 from spektrafilm.runtime.pipeline import SimulationPipeline
+from spektrafilm.utils.fast_gaussian_filter import _EXPONENTIAL_GAUSSIAN_FITS
 from spektrafilm.utils import gamut_compression as gamut
 from spektrafilm.utils.morph_curves import apply_print_curves_morph
 from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy
@@ -32,8 +34,11 @@ from spektrafilm.utils.spectral_upsampling import _illuminant_to_xy
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "public" / "data"
 
-# Anzeige in der App -> (Film, Papier). Phase 2: ein Film.
-STOCKS = [("kodak_portra_400", "kodak_portra_endura")]
+# (Film, Papier). Phase 3: Portra 400 und Vision3 500T.
+STOCKS = [
+    ("kodak_portra_400", "kodak_portra_endura"),
+    ("kodak_vision3_500t", "kodak_2383"),
+]
 INPUT_SPACE = "ITU-R BT.2020"
 OUTPUT_SPACES = {"srgb": "sRGB", "display-p3": "Display P3"}
 
@@ -91,6 +96,16 @@ def export_film(film: str, paper: str) -> None:
     ).T
 
     halation = params.film_render.halation
+    grain = params.film_render.grain
+    glare = params.print_render.glare
+    layers = np.asarray(profile.data.density_curves_layers)
+    presets = {
+        name: {
+            "strength": list(_HALATION_PRESETS[(profile.info.use, name)]["strength"]),
+            "firstSigmaUm": list(_HALATION_PRESETS[(profile.info.use, name)]["sigma_h"]),
+        }
+        for name in ("strong", "weak", "no")
+    }
     write_json(OUT / "film" / f"{film}.json", {
         "stock": film,
         "name": profile.info.name,
@@ -110,11 +125,38 @@ def export_film(film: str, paper: str) -> None:
             params.enlarger.m_filter_neutral,
             params.enlarger.y_filter_neutral,
         ],
-        # Für Phase 3.
+        # [Stützstelle][Teilschicht][Farbschicht]
+        "densityCurvesLayers": clean(layers),
+        "antihalation": profile.info.antihalation,
         "halation": {
-            "strength": list(halation.halation_strength),
-            "firstSigmaUm": list(halation.halation_first_sigma_um),
+            "presets": presets,
+            "bounces": halation.halation_n_bounces,
+            "bounceDecay": halation.halation_bounce_decay,
+            "scatterCoreUm": list(halation.scatter_core_um),
+            "scatterTailUm": list(halation.scatter_tail_um),
+            "scatterTailWeight": list(halation.scatter_tail_weight),
+            "boostRange": halation.boost_range,
+            "protectEv": halation.protect_ev,
         },
+        "couplerDiffusion": {
+            "sizeUm": couplers.diffusion_size_um,
+            "tailUm": couplers.diffusion_tail_um,
+            "tailWeight": couplers.diffusion_tail_weight,
+        },
+        "grain": {
+            "particleAreaUm2": grain.particle_area_um2,
+            "particleScale": list(grain.particle_scale),
+            "particleScaleLayers": list(grain.particle_scale_layers),
+            "densityMin": list(grain.density_min),
+            "uniformity": list(grain.uniformity),
+            "blurPixels": grain.blur,
+            "blurDyeClouds": grain.blur_dye_clouds_um,
+        },
+        "glarePercent": glare.percent,
+        "unsharpMask": list(params.scanner.unsharp_mask),
+        # Summe aus Gaußkurven, die eine exponentielle Verteilung nachbildet:
+        # [Gewicht, Sigma im Verhältnis zur Abklinglänge]
+        "exponentialFit": _EXPONENTIAL_GAUSSIAN_FITS[3].tolist(),
     })
 
 

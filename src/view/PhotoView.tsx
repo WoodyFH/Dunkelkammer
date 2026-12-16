@@ -1,19 +1,37 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type Ref,
+} from 'react';
 import type { DisplaySpace } from '../color/spaces.ts';
-import type { FilmSetup } from '../film/setup.ts';
-import { NoWebGpu, Renderer, type Picture, type Show } from './renderer.ts';
+import { NoWebGpu, Renderer, type Look, type Picture, type Show, type Stage } from './renderer.ts';
 import { clampView, fitScale, fitView, panBy, zoomAt, type Size, type View } from './viewport.ts';
+
+export interface PhotoControls {
+  /** JPEG in voller Auflösung, erst wenn diese gerechnet ist. */
+  exportJpeg: () => Promise<Blob>;
+}
 
 interface Props {
   /** Nächstes Bild für die Textur. null lässt die bisherige stehen. */
   picture: Picture | null;
-  film: FilmSetup;
+  look: Look | undefined;
+  /** Volle Auflösung wird gebraucht (Zoom oder Export). */
+  wantFull: boolean;
   /** Bildgröße in voller Auflösung. */
   full: Size;
   space: DisplaySpace;
   label: string;
-  /** Der Abzug ist gerechnet, das lineare Bild darf verworfen werden. */
-  onShown: (ms: number) => void;
+  controls: Ref<PhotoControls>;
+  /** Das Bild liegt auf der Grafikkarte, die Zahlen dürfen verworfen werden. */
+  onLoaded: () => void;
+  onBusy: (stage: Stage | null) => void;
+  onRendered: (stage: Stage, ms: number) => void;
   onScale: (scale: number) => void;
   onError: (message: string) => void;
 }
@@ -26,23 +44,35 @@ const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 30;
 
 export function PhotoView(props: Props) {
-  const { picture, film, full, space, label, onShown, onScale, onError } = props;
-  const show = useRef<Show>('film');
-  const [neutral, setNeutral] = useState(false);
+  const { picture, look, wantFull, full, space, label, controls } = props;
+  const { onScale, onError } = props;
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<Renderer | null>(null);
   const view = useRef<View | null>(null);
+  const show = useRef<Show>('film');
   const frame = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const tap = useRef({ time: 0, x: 0, y: 0, moved: 0 });
   const [ready, setReady] = useState(false);
+  const [neutral, setNeutral] = useState(false);
   const [zoom, setZoom] = useState({ percent: 0, fitted: true, full: false });
   const fitted = useRef(true);
+  // Die Ereignisse des Renderers sollen immer die neuesten Funktionen treffen.
+  const latest = useRef(props);
+  latest.current = props;
 
   const { width, height } = full;
 
   const surface = (): Size => canvas.current ?? { width: 1, height: 1 };
+
+  const redraw = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      const { full } = latest.current;
+      if (view.current) renderer.current?.draw(view.current, full, show.current);
+    });
+  }, []);
 
   /** Übernimmt einen neuen Ausschnitt und zeichnet im nächsten Frame. */
   const apply = useCallback(
@@ -57,17 +87,26 @@ export function PhotoView(props: Props) {
         full: next.scale >= 0.999,
       });
       onScale(next.scale);
-      cancelAnimationFrame(frame.current);
-      frame.current = requestAnimationFrame(() =>
-        renderer.current?.draw(next, size, show.current),
-      );
+      redraw();
     },
-    [width, height, onScale],
+    [width, height, onScale, redraw],
   );
 
   useEffect(() => {
     let gone = false;
-    Renderer.create(canvas.current!, space).then(
+    Renderer.create(canvas.current!, space, {
+      onBusy: (stage) => {
+        if (!gone) latest.current.onBusy(stage);
+      },
+      onRendered: (stage, ms) => {
+        if (gone) return;
+        redraw();
+        latest.current.onRendered(stage, ms);
+      },
+      onError: (message) => {
+        if (!gone) latest.current.onError(message);
+      },
+    }).then(
       (created) => {
         if (gone) return created.destroy();
         renderer.current = created;
@@ -76,7 +115,9 @@ export function PhotoView(props: Props) {
           if (!gone) onError('Die Grafikkarte hat die Verbindung verloren. Öffne die Datei noch einmal.');
         });
       },
-      (error) => !gone && onError(error instanceof NoWebGpu ? NO_WEBGPU : String(error)),
+      (error) => {
+        if (!gone) onError(error instanceof NoWebGpu ? NO_WEBGPU : String(error));
+      },
     );
     return () => {
       gone = true;
@@ -84,26 +125,33 @@ export function PhotoView(props: Props) {
       renderer.current?.destroy();
       renderer.current = null;
     };
-  }, [space, onError]);
+  }, [space, onError, redraw]);
 
-  /** Solange gehalten, ist die neutrale RAW-Entwicklung zu sehen. */
-  const compare = (on: boolean) => {
-    show.current = on ? 'neutral' : 'film';
-    setNeutral(on);
-    if (view.current) renderer.current?.draw(view.current, { width, height }, show.current);
-  };
+  useImperativeHandle(
+    controls,
+    () => ({
+      exportJpeg: () => {
+        if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
+        return renderer.current.exportJpeg();
+      },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    if (ready && look) renderer.current!.setLook(look);
+  }, [ready, look]);
 
   useEffect(() => {
     if (!ready || !picture) return;
-    const start = performance.now();
-    renderer.current!.setImage(picture, film).then(
-      () => {
-        apply(view.current ?? fitView({ width, height }, surface()));
-        onShown(performance.now() - start);
-      },
-      (error: Error) => onError(error.message),
-    );
-  }, [ready, picture, film, width, height, apply, onShown, onError]);
+    renderer.current!.setPicture(picture, { width, height });
+    if (!view.current) apply(fitView({ width, height }, surface()));
+    latest.current.onLoaded();
+  }, [ready, picture, width, height, apply]);
+
+  useEffect(() => {
+    if (ready) renderer.current!.setWantFull(wantFull);
+  }, [ready, wantFull, picture]);
 
   // Die Zeichenfläche folgt der Größe in Gerätepixeln.
   useEffect(() => {
@@ -115,13 +163,18 @@ export function PhotoView(props: Props) {
       element.height = Math.max(1, exact?.blockSize ?? Math.round(box.height * devicePixelRatio));
       if (!view.current) return;
       const size = { width, height };
-      apply(
-        fitted.current ? fitView(size, element) : clampView(view.current, size, element),
-      );
+      apply(fitted.current ? fitView(size, element) : clampView(view.current, size, element));
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, [width, height, apply]);
+
+  /** Solange gehalten, ist die neutrale RAW-Entwicklung zu sehen. */
+  const compare = (on: boolean) => {
+    show.current = on ? 'neutral' : 'film';
+    setNeutral(on);
+    redraw();
+  };
 
   /** Position eines Zeigers in Gerätepixeln der Zeichenfläche. */
   const local = (clientX: number, clientY: number) => {

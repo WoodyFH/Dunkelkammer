@@ -14,6 +14,7 @@ export interface TableLayout {
   paperLight: number;
   paperSpectral: number;
   scanLight: number;
+  curvesLayers: number;
   maxChroma: number;
   total: number;
 }
@@ -43,13 +44,11 @@ export function tableLayout(
     paperLight: take(wavelengths),
     paperSpectral: take(wavelengths),
     scanLight: take(wavelengths),
+    curvesLayers: take(curveSize * 3),
     maxChroma: take(Math.ceil((lightnessCount * hueCount) / 4)),
     total: next,
   };
 }
-
-/** Kantenlänge der Kacheln, in denen das Bild gerechnet wird. */
-export const TILE = 512;
 
 export function filmShader(layout: TableLayout): string {
   const constants = Object.entries(layout)
@@ -81,6 +80,8 @@ struct Params {
   // Schwelle, Grenze, Potenz, J' des Weißpunkts
   knee: vec4f,
   lightnessKnee: vec4f,
+  // Gamma der Entwicklung (Push/Pull)
+  push: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -151,12 +152,16 @@ fn curve(table: u32, value: vec3f, lo: f32, hi: f32) -> vec3f {
   return mix(a, b, f);
 }
 
-fn developFilm(logE: vec3f) -> vec3f {
-  let density = curve(CURVESNORMALIZED, logE, p.film.y, p.film.z);
+// Menge der Hemmstoffe je Schicht, aus der Dichte vor den Kupplern.
+fn couplerCorrection(logE: vec3f) -> vec3f {
+  let density = curve(CURVESNORMALIZED, logE * p.push.x, p.film.y, p.film.z);
   let silver = select(density, p.densityMax.rgb - density, p.film.w > 0.5);
   // Zeilenvektor mal Matrix: Summe über die abgebenden Schichten.
-  let corrected = logE - silver * p.couplers;
-  return curve(CURVESBEFORE, corrected, p.film.y, p.film.z);
+  return silver * p.couplers;
+}
+
+fn densityAfterCouplers(logE: vec3f) -> vec3f {
+  return curve(CURVESBEFORE, logE * p.push.x, p.film.y, p.film.z);
 }
 
 // Licht durch ein Farbmaterial, gewichtet mit drei Spektren.
@@ -291,7 +296,7 @@ struct Taps {
 fn developPixel(rgb: vec3f) -> Taps {
   var out: Taps;
   out.logFilm = log10Safe(filmRaw(rgb) * p.film.x);
-  out.cmyFilm = developFilm(out.logFilm);
+  out.cmyFilm = densityAfterCouplers(out.logFilm - couplerCorrection(out.logFilm));
   let printRaw = throughDyes(out.cmyFilm, FILMSPECTRAL, PAPERLIGHT);
   out.logPrint = log10Safe(printRaw * p.print.x);
   out.cmyPrint = curve(PRINTCURVES, out.logPrint, p.print.y, p.print.z);
@@ -300,18 +305,234 @@ fn developPixel(rgb: vec3f) -> Taps {
   return out;
 }
 
-// Ganzes Bild, kachelweise.
-@group(1) @binding(0) var source: texture_2d<f32>;
-@group(1) @binding(1) var developed: texture_storage_2d<rgba16float, write>;
-@group(1) @binding(2) var<uniform> tile: vec4u;
+// ---- Ganzes Bild in Kacheln ----------------------------------------------
+
+struct Tile {
+  // Bildpunkt (Ebene level) links oben im Puffer, also Kachel minus Rand
+  origin: vec2i,
+  // Breite des Puffers, seine Höhe steht in rows
+  size: u32,
+  level: u32,
+  image: vec2u,
+  core: u32,
+  margin: u32,
+  // Lichterschätzung: Schwelle, a, k·Max, 1/Max (k·Max = 0 schaltet ab)
+  boost: vec4f,
+  // Breite, Höhe, Verkleinerung, Gewicht des Ausläufers
+  tail: vec4f,
+  unsharp: f32,
+  seed: u32,
+  grain: u32,
+  rows: u32,
+  // Streulicht auf dem Abzug, wird zu XYZ addiert
+  glare: vec4f,
+  // Je Teilschicht: Körner je Pixel, höchste Dichte, Grundschleier
+  grainCount: array<vec4f, 3>,
+  grainMax: array<vec4f, 3>,
+  densityMin: vec4f,
+  grainFog: array<vec4f, 3>,
+  uniformity: vec4f,
+}
+
+@group(1) @binding(0) var<uniform> tile: Tile;
+@group(1) @binding(1) var<storage, read_write> bufA: array<vec4f>;
+@group(1) @binding(2) var<storage, read_write> bufB: array<vec4f>;
+@group(1) @binding(3) var<storage, read_write> bufD: array<vec4f>;
+@group(1) @binding(4) var<storage, read_write> bufT: array<vec4f>;
+@group(1) @binding(5) var source: texture_2d<f32>;
+@group(1) @binding(6) var developed: texture_storage_2d<rgba16float, write>;
+@group(1) @binding(7) var<storage, read> tailField: array<vec4f>;
+@group(1) @binding(8) var<storage, read_write> bufE: array<vec4f>;
+
+fn mirrorIndex(i: i32, n: i32) -> i32 {
+  let period = 2 * n;
+  var k = i % period;
+  if (k < 0) { k += period; }
+  if (k >= n) { k = period - 1 - k; }
+  return k;
+}
+
+// Bildpunkt zu einem Pufferpunkt, außerhalb des Bilds gespiegelt.
+fn imagePoint(local: vec2u) -> vec2u {
+  let g = tile.origin + vec2i(local);
+  return vec2u(
+    u32(mirrorIndex(g.x, i32(tile.image.x))),
+    u32(mirrorIndex(g.y, i32(tile.image.y))),
+  );
+}
+
+// Hebt die hellsten Stellen an, wo der Sensor übersteuert war (Näherung).
+fn boost(raw: vec3f) -> vec3f {
+  if (tile.boost.z == 0.0) { return raw; }
+  let dx = max(raw - tile.boost.x, vec3f(0.0)) * tile.boost.w;
+  return raw + tile.boost.z * (exp(tile.boost.y * dx) - tile.boost.y * dx - 1.0);
+}
+
+fn exposed(at: vec2u) -> vec3f {
+  let rgb = textureLoad(source, at, tile.level).rgb;
+  return boost(filmRaw(rgb) * p.film.x);
+}
 
 @compute @workgroup_size(8, 8)
-fn developImage(@builtin(global_invocation_id) id: vec3u) {
-  let at = tile.xy + id.xy;
-  if (any(at >= textureDimensions(source))) { return; }
-  let rgb = textureLoad(source, at, 0).rgb;
-  let linear = clamp(developPixel(rgb).linear, vec3f(0.0), vec3f(1.0));
-  textureStore(developed, at, vec4f(linear, 1.0));
+fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  bufA[id.y * tile.size + id.x] = vec4f(exposed(imagePoint(id.xy)), 0.0);
+}
+
+// Vorlauf über das ganze Bild in kleiner Auflösung, für den weiten Ausläufer
+// der Kuppler.
+@compute @workgroup_size(8, 8)
+fn tailSource(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= tile.image)) { return; }
+  let logE = log10Safe(exposed(id.xy));
+  bufB[id.y * tile.image.x + id.x] = vec4f(couplerCorrection(logE), 0.0);
+}
+
+fn tailAt(at: vec2u) -> vec3f {
+  let size = vec2i(tile.tail.xy);
+  let position = (vec2f(at) + 0.5) / tile.tail.z - 0.5;
+  let base = vec2i(floor(position));
+  let f = position - vec2f(base);
+  let lo = clamp(base, vec2i(0), size - 1);
+  let hi = clamp(base + 1, vec2i(0), size - 1);
+  let top = mix(tailField[lo.y * size.x + lo.x].rgb, tailField[lo.y * size.x + hi.x].rgb, f.x);
+  let bottom = mix(tailField[hi.y * size.x + lo.x].rgb, tailField[hi.y * size.x + hi.x].rgb, f.x);
+  return mix(top, bottom, f.y);
+}
+
+// Belichtung zu log10, dazu die Hemmstoffe vor ihrer Ausbreitung.
+@compute @workgroup_size(8, 8)
+fn tileDevelopLog(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  let logE = log10Safe(bufA[i].rgb);
+  bufA[i] = vec4f(logE, 0.0);
+  bufB[i] = vec4f(couplerCorrection(logE), 0.0);
+}
+
+@compute @workgroup_size(8, 8)
+fn tileDevelopFinal(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  var correction = bufB[i].rgb;
+  if (tile.tail.w > 0.0) {
+    correction = (1.0 - tile.tail.w) * correction + tailAt(imagePoint(id.xy));
+  }
+  bufD[i] = vec4f(densityAfterCouplers(bufA[i].rgb - correction), 0.0);
+}
+
+// ---- Korn -----------------------------------------------------------------
+
+fn pcg4d(seed: vec4u) -> vec4u {
+  var v = seed * 1664525u + 1013904223u;
+  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+  v ^= v >> vec4u(16u);
+  v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+  return v;
+}
+
+// Poisson-Ziehung, bei vielen Körnern als Normalverteilung.
+fn poisson(lambda: f32, u: vec2f) -> f32 {
+  if (lambda < 20.0) {
+    var probability = exp(-lambda);
+    var sum = probability;
+    var k = 0.0;
+    while (u.x > sum && k < 80.0) {
+      k += 1.0;
+      probability *= lambda / k;
+      sum += probability;
+    }
+    return k;
+  }
+  let z = sqrt(-2.0 * log(max(u.x, 1e-7))) * cos(6.28318530718 * u.y);
+  return max(floor(lambda + sqrt(lambda) * z + 0.5), 0.0);
+}
+
+// Dichte der drei Teilschichten eines Kanals bei gegebener Gesamtdichte.
+fn layerDensities(density: f32, channel: u32) -> vec3f {
+  var lo = 0u;
+  var hi = CURVESIZE - 1u;
+  while (hi - lo > 1u) {
+    let mid = (lo + hi) / 2u;
+    if (t[CURVESNORMALIZED + mid][channel] <= density) { lo = mid; } else { hi = mid; }
+  }
+  let below = t[CURVESNORMALIZED + lo][channel];
+  let above = t[CURVESNORMALIZED + hi][channel];
+  let f = select(0.0, clamp((density - below) / (above - below), 0.0, 1.0), above > below);
+  var out = vec3f(0.0);
+  for (var layer = 0u; layer < 3u; layer++) {
+    out[layer] = mix(
+      t[CURVESLAYERS + lo * 3u + layer][channel],
+      t[CURVESLAYERS + hi * 3u + layer][channel],
+      f,
+    );
+  }
+  return out;
+}
+
+// Entwickelte Körner je Pixel, Farbschicht und Teilschicht. Poisson über die
+// Körner und Binomial über die Entwicklung ergeben zusammen wieder Poisson.
+fn grain(density: vec3f, at: vec2u) -> vec3f {
+  var out = vec3f(0.0);
+  for (var c = 0u; c < 3u; c++) {
+    let layers = layerDensities(density[c], c);
+    for (var layer = 0u; layer < 3u; layer++) {
+      let count = tile.grainCount[layer][c];
+      let top = tile.grainMax[layer][c];
+      let value = layers[layer] + tile.grainFog[layer][c];
+      let probability = clamp(value / top, 1e-6, 1.0 - 1e-6);
+      let saturation = 1.0 - probability * tile.uniformity[c] * (1.0 - 1e-6);
+      let random = pcg4d(vec4u(at, c * 3u + layer, tile.seed));
+      let u = vec2f(random.xy >> vec2u(8u)) / 16777216.0;
+      let developedGrains = poisson(count * probability / saturation, u);
+      out[c] += developedGrains * (top / count) * saturation;
+    }
+  }
+  return out - tile.densityMin.rgb;
+}
+
+@compute @workgroup_size(8, 8)
+fn tileGrain(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  var density = bufD[i].rgb;
+  if (tile.grain != 0u) { density = grain(density, imagePoint(id.xy)); }
+  bufA[i] = vec4f(density, 0.0);
+}
+
+// ---- Abzug und Scan -------------------------------------------------------
+
+fn printAndScan(cmyFilm: vec3f) -> vec3f {
+  let printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
+  let logPrint = log10Safe(printRaw * p.print.x);
+  let cmyPrint = curve(PRINTCURVES, logPrint, p.print.y, p.print.z);
+  let xyz = throughDyes(cmyPrint, PAPERSPECTRAL, SCANLIGHT) + 1e-10 + tile.glare.rgb;
+  return compressGamut(p.xyzToRgb * xyz);
+}
+
+@compute @workgroup_size(8, 8)
+fn tilePrintScan(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  bufB[i] = vec4f(printAndScan(bufA[i].rgb), 0.0);
+}
+
+// Unscharf maskieren (bufE ist die weiche Fassung) und die Kachel ablegen.
+@compute @workgroup_size(8, 8)
+fn tileFinish(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  var rgb = bufB[i].rgb;
+  if (tile.unsharp > 0.0) { rgb += tile.unsharp * (rgb - bufE[i].rgb); }
+  rgb = clamp(rgb, vec3f(0.0), vec3f(1.0));
+  bufT[i] = vec4f(rgb, 1.0);
+  let inner = id.xy - vec2u(tile.margin);
+  let at = tile.origin + vec2i(id.xy);
+  if (all(id.xy >= vec2u(tile.margin))
+    && all(inner < vec2u(tile.size, tile.rows) - 2u * tile.margin)
+    && all(at < vec2i(tile.image))) {
+    textureStore(developed, at, vec4f(rgb, 1.0));
+  }
 }
 
 // Für die Tests: beliebige Eingaben, alle Zwischenergebnisse.

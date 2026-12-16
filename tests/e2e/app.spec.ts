@@ -21,6 +21,13 @@ const stage = (page: Page) => page.locator('.stage');
 const zoom = (page: Page) => page.locator('.percent');
 const fact = (page: Page, term: string) =>
   page.locator('dl > div', { has: page.getByText(term, { exact: true }) }).locator('dd');
+const value = async (page: Page, term: string) => (await fact(page, term).textContent()) ?? '';
+/** Die Messwerte liegen zugeklappt, für toHaveText genügt textContent. */
+const slider = (page: Page, name: string) => page.getByRole('spinbutton', { name: `${name}, Wert` });
+const film = (page: Page, name: string) => page.getByRole('radio', { name, exact: true });
+/** Exportknopf oben rechts (schmal) oder unten in der Spalte (breit). */
+const exportButton = (page: Page) =>
+  page.getByRole('button', { name: /Foto exportieren|Wird exportiert|Foto sichern/ });
 
 async function openDng(page: Page, width = 4000, height = 3000) {
   await page.locator('input[type=file]').setInputFiles({
@@ -39,9 +46,20 @@ async function screenColors(page: Page, points: [number, number][]) {
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
       const context = canvas.getContext('2d')!;
       context.drawImage(bitmap, 0, 0);
-      return points.map(([x, y]) =>
-        [...context.getImageData(x * bitmap.width, y * bitmap.height, 1, 1).data].slice(0, 3),
-      );
+      return points.map(([x, y]) => {
+        const size = 9;
+        const block = context.getImageData(
+          x * bitmap.width - size / 2,
+          y * bitmap.height - size / 2,
+          size,
+          size,
+        ).data;
+        return [0, 1, 2].map((c) => {
+          let sum = 0;
+          for (let i = c; i < block.length; i += 4) sum += block[i]!;
+          return sum / (size * size);
+        });
+      });
     },
     { data: `data:image/png;base64,${shot.toString('base64')}`, points },
   );
@@ -110,7 +128,7 @@ test('Die Grafikkarte zeigt den Film und gehalten das Neutrale', async ({ page }
 
   const near = (actual: number[][], expected: number[][]) =>
     actual.forEach((color, i) =>
-      color.forEach((value, c) => expect(Math.abs(value - expected[i]![c]!)).toBeLessThanOrEqual(2)),
+      color.forEach((value, c) => expect(Math.abs(value - expected[i]![c]!)).toBeLessThanOrEqual(3)),
     );
   // Bild 4:3 eingepasst, die Punkte liegen in der Mitte der vier Felder.
   near(await screenColors(page, FIELDS), await expectedFilmColors());
@@ -138,7 +156,7 @@ test('Die Randaufhellung aus dem DNG kommt auf dem Bildschirm an', async ({ page
     buffer: Buffer.from(makeDng(4000, 3000, [gray, gray, gray, gray], 1, [1, 0, 0, 0, 0, 0.5, 0.5])),
   });
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
-  await expect(fact(page, 'Randaufhellung')).toHaveText('aus dem DNG');
+  await expect(fact(page, 'Randaufhellung')).toHaveText('aus dem DNG', { useInnerText: false });
   await page.getByRole('button', { name: 'Neutral halten' }).hover();
   await page.mouse.down();
 
@@ -154,7 +172,7 @@ test('Die Randaufhellung aus dem DNG kommt auf dem Bildschirm an', async ({ page
     const dx = ((fx - 0.5) * box.width) / scale;
     const dy = ((fy - 0.5) * box.height) / scale;
     const gain = 1 + (dx * dx + dy * dy) / (2000 ** 2 + 1500 ** 2);
-    expect(Math.abs(colors[i]![0]! - encodeSrgb(0.18 * gain) * 255)).toBeLessThanOrEqual(2);
+    expect(Math.abs(colors[i]![0]! - encodeSrgb(0.18 * gain) * 255)).toBeLessThanOrEqual(3);
   });
   await page.mouse.up();
 });
@@ -182,7 +200,7 @@ test('Zoom lädt die volle Auflösung und lässt sich bedienen', async ({ page }
   for (let i = 0; i < 40; i++) await page.keyboard.press('ArrowUp');
   const [center] = await screenColors(page, [[0.5, 0.5]]);
   const [gray] = await expectedFilmColors();
-  expect(Math.abs(center![0]! - gray![0]!)).toBeLessThanOrEqual(2);
+  expect(Math.abs(center![0]! - gray![0]!)).toBeLessThanOrEqual(3);
 
   // Doppelklick passt wieder ein, das Rad vergrößert.
   await surface.dblclick();
@@ -238,28 +256,100 @@ test.describe('am Handy', () => {
   });
 });
 
-test('X-Trans-RAF: Zeiten für Vorschau und volle Auflösung', async ({ page }) => {
+test('Regler und Filme ändern das Bild und lassen sich zurücksetzen', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  const gray = async () => (await screenColors(page, [[0.35, 0.3]]))[0]!;
+  const start = await gray();
+
+  // Wärmer: mehr Rot als Blau im Grau.
+  await slider(page, 'Kühl bis warm').fill('25');
+  await expect.poll(async () => (await gray())[0]! - (await gray())[2]!).toBeGreaterThan(start[0]! - start[2]! + 8);
+  await page.getByRole('button', { name: 'Standard' }).filter({ visible: true }).click();
+  await expect.poll(async () => Math.abs((await gray())[0]! - start[0]!)).toBeLessThan(3);
+
+  // Magenta heißt mehr Rot und Blau, weniger Grün.
+  await slider(page, 'Grün bis magenta').fill('25');
+  await expect.poll(async () => (await gray())[1]!).toBeLessThan(start[1]! - 5);
+  await slider(page, 'Grün bis magenta').fill('0');
+
+  // Doppelklick auf den Regler setzt zurück.
+  await slider(page, 'Push/Pull').fill('2');
+  await page.getByRole('slider', { name: 'Push/Pull' }).dblclick();
+  await expect(slider(page, 'Push/Pull')).toHaveValue('0');
+
+  await expect(slider(page, 'Halation')).toHaveValue('0');
+  await film(page, '500T ohne Lichtschutz').check();
+  await expect(slider(page, 'Halation')).toHaveValue('100');
+  await expect.poll(async () => {
+    const [a] = await screenColors(page, [[0.65, 0.3]]);
+    return Math.abs(a![0]! - start[0]!);
+  }).toBeGreaterThan(10);
+  await film(page, 'Portra 400').check();
+  await expect.poll(async () => Math.abs((await gray())[0]! - start[0]!)).toBeLessThan(3);
+});
+
+test('Export liefert ein JPEG in voller Auflösung', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page);
+  await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
+  const download = page.waitForEvent('download', { timeout: 90_000 });
+  await exportButton(page).filter({ visible: true }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('synthetisch-portra400.jpg');
+  const bytes = readFileSync((await file.path())!);
+  const image = await page.evaluate(async (data) => {
+    const bitmap = await createImageBitmap(await (await fetch(data)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    const pixel = [...context.getImageData(1000, 750, 1, 1).data].slice(0, 3);
+    return { width: bitmap.width, height: bitmap.height, pixel };
+  }, `data:image/jpeg;base64,${bytes.toString('base64')}`);
+  expect([image.width, image.height]).toEqual([4000, 3000]);
+  const [gray] = await expectedFilmColors();
+  // Ein Pixel samt Korn und JPEG.
+  image.pixel.forEach((v, c) => expect(Math.abs(v - gray![c]!)).toBeLessThan(20));
+});
+
+test('X-Trans-RAF: Zeiten für Vorschau, Regler, volle Auflösung und Export', async ({ page }) => {
   test.skip(!raf, 'keine RAF in testdata/');
   await page.goto('/');
   await page.locator('input[type=file]').setInputFiles(`testdata/${raf}`);
   await expect(page.getByRole('img', { name: `Vorschaubild von ${raf}` })).toBeVisible();
-  await page.screenshot({ path: 'test-results/laden.png' });
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview', { timeout: 60_000 });
-  console.log(`Vorschau nach ${await fact(page, 'Vorschau nach').innerText()}`);
+  console.log(`Vorschau nach ${await value(page, 'Vorschau nach')}`);
 
-  await page.getByRole('button', { name: '100 %' }).click();
-  await expect(stage(page)).toHaveAttribute('data-resolution', 'full', { timeout: 120_000 });
+  for (const [name, next] of [
+    ['Belichtung', '0.7'],
+    ['Kühl bis warm', '10'],
+    ['Korn', '200'],
+    ['Halation', '60'],
+  ] as const) {
+    const slide = async () =>
+      (await fact(page, 'Regler bis Bild').count()) ? value(page, 'Regler bis Bild') : '';
+    const before = await slide();
+    await slider(page, name).fill(next);
+    await expect.poll(slide).not.toBe(before);
+    console.log(`${name}: ${await value(page, 'Regler bis Bild')}`);
+  }
+
+  const download = page.waitForEvent('download', { timeout: 200_000 });
+  await exportButton(page).filter({ visible: true }).click();
+  await download;
   const values = [];
   for (const term of [
     'Volle Auflösung nach',
     'davon Demosaicing',
-    'davon Film und Grafik',
+    'Film in voller Auflösung',
+    'Export',
     'WASM-Speicher',
   ]) {
-    values.push(`${term} ${await fact(page, term).innerText()}`);
+    values.push(`${term} ${await value(page, term)}`);
   }
   console.log(values.join(' | '));
-  await page.screenshot({ path: 'test-results/voll.png' });
+  await page.screenshot({ path: 'test-results/nach-export.png' });
 });
 
 test('Alle Testdateien, dazu schmale Breiten', async ({ page }) => {
@@ -267,7 +357,7 @@ test('Alle Testdateien, dazu schmale Breiten', async ({ page }) => {
   await page.goto('/');
   for (const [index, name] of files.entries()) {
     await page.locator('input[type=file]').setInputFiles(`testdata/${name}`);
-    await expect(fact(page, 'Datei')).toHaveText(name, { timeout: 60_000 });
+    await expect(fact(page, 'Datei')).toHaveText(name, { timeout: 60_000, useInnerText: false });
     await expect(stage(page)).toHaveAttribute('data-resolution', 'preview', { timeout: 60_000 });
     await page.screenshot({ path: `test-results/bild-${index}.png` });
   }

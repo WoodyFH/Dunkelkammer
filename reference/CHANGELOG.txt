@@ -15,4 +15,7 @@ Geändert von: Projekt Dunkelkammer, https://github.com/WoodyFH/Dunkelkammer
   DIR-Kupplern), Kupplermatrix, spektrale Dichten, neutrale Filterwerte.
 - paper/*.json: Papierkurven aus dem angepassten Kurvenmodell, Empfindlichkeit
   als lineare Werte.
+- film/*.json enthält außerdem die Kurven der Teilschichten, die Presets der
+  Lichtschutzschicht und die Werte für Streuung, Kuppler-Diffusion, Korn,
+  Streulicht und Schärfung aus spektrafilms Voreinstellungen.
 - Messwerte selbst wurden nicht verändert.

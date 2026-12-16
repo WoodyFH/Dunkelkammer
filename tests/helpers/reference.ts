@@ -13,10 +13,35 @@ export type ReferenceCase = Record<Tap | 'input', number[]> & {
   exposureEv: number;
 };
 
+export interface NightCase {
+  name: string;
+  film: string;
+  paper: string;
+  ohneSchutz: boolean;
+  boostEv: number;
+  /** Abstände vom Mittelpunkt in Pixeln. */
+  radii: number[];
+  cmy_film: number[][];
+  rgb_out: number[][];
+}
+
+export interface GrainLevel {
+  ev: number;
+  cmyMean: number[];
+  cmyStd: number[];
+  rgbMean: number[];
+  rgbStd: number[];
+}
+
 export const reference = JSON.parse(readFileSync('tests/fixtures/reference.json', 'utf8')) as {
   autoExposureEv: number;
   cases: ReferenceCase[];
+  night: NightCase[];
+  grain: Record<string, GrainLevel[]>;
 };
+
+export const nightReference = reference.night;
+export const grainReference = reference.grain;
 
 export const spaceOf = (test: ReferenceCase) =>
   test.outputColorSpace === 'sRGB' ? ('srgb' as const) : ('display-p3' as const);

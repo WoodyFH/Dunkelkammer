@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 2 (ein Film). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 3 (Korn, Halation, Regler). Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 ## Zusammenarbeit
 
@@ -19,7 +19,7 @@ Stand: Phase 2 (ein Film). Nach jeder Phase wird gestoppt und auf das Okay gewar
 | `npm run lan` | Build bauen und per HTTPS im WLAN ausliefern (Test am iPhone, selbst signiertes Zertifikat) |
 | `npm run build` | Typprüfung und Build |
 | `npm test` | Vitest, dekodiert auch die Dateien in `testdata/` |
-| `npm run test:e2e` | Playwright im installierten Chrome. Projekt `app` prüft die gebaute App, `gpu` den Shader gegen spektrafilm |
+| `npm run test:e2e` | Playwright im installierten Chrome. Projekt `app` prüft die gebaute App (Port 4180), `gpu` den Shader gegen spektrafilm (Port 5190) |
 | `.\reference\run.ps1` | Referenzwerte nach `reference/out/` und `tests/fixtures/reference.json` rechnen |
 | `uv run --project reference python reference/export_data.py` | Tabellen für die App nach `public/data/` exportieren |
 | `node reference/dump_ours.mjs full`, dann `compare_rawpy.py` | Dekodierung pixelweise mit rawpy vergleichen (`preview`, `full`, `fine`) |
@@ -30,28 +30,25 @@ Stand: Phase 2 (ein Film). Nach jeder Phase wird gestoppt und auf das Okay gewar
 
 ```
 src/raw/decode.ts          LibRaw neutral: linear, Rec.2020, 16 Bit (läuft auch in Node)
-src/raw/decoder.worker.ts  Web Worker um decode.ts
-src/raw/decodeInWorker.ts  Ein Worker pro Lauf, danach beendet
-src/raw/sniff.ts           Erkennt JPEG, PNG und HEIC mit Fehlermeldung
+src/raw/decoder.worker.ts  Dekodieren, Korrekturen, Belichtungsautomatik, hellste Pixel
 src/raw/dng.ts             DNG-Opcodes, Randaufhellung
 src/film/data.ts           Lädt die Tabellen aus public/data/
-src/film/setup.ts          Vergrößererlicht, Abzugsbelichtung, alles was an Reglern hängt
-src/film/model.ts          Filmmodell Pixel für Pixel in TypeScript (Konstanten und Tests)
-src/film/shader.ts         Dasselbe in WGSL
-src/film/gpu.ts            Rechnet das Bild in Kacheln zu 512 Pixeln
-src/film/cam16.ts          CAM16-UCS für die Farbraumkompression der Ausgabe
-src/film/autoExposure.ts   Mittenbetonte Belichtungsautomatik
-src/color/spaces.ts        Rec.2020 nach P3 oder sRGB, sRGB-Kennlinie
-src/view/renderer.ts       WebGPU: Textur mit Mip-Stufen, Farbwandlung im Shader
-src/view/viewport.ts       Zoom und Verschieben als reine Rechnung
-src/view/PhotoView.tsx     Gesten, Mausrad, Tastatur, Knöpfe
-src/view/Thumbnail.tsx     Eingebettetes JPEG, solange entwickelt wird
-src/App.tsx                Testseite mit Messwerten
+src/film/films.ts          Die wählbaren Filme
+src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
+src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
+src/film/shader.ts         Dasselbe in WGSL, dazu die Schritte je Kachel und das Korn
+src/film/blur.ts           Gaußfilter und rekursiver Filter wie in spektrafilm
+src/film/engine.ts         Ablauf je Kachel, Vorlauf, Wiederverwendung von Zwischenstufen
+src/film/gpu.ts            Tabellen auf der Grafikkarte
+src/view/renderer.ts       Vorschau und volle Auflösung, Anzeige mit Zoom
+src/view/exportJpeg.ts     JPEG in Streifen aus der Textur
+src/ui/                    Regler
+src/App.tsx                Oberfläche (schlicht, Design folgt in Phase 4)
 reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
-tests/helpers/makeDng.ts   Erzeugt ein Bayer-DNG mit bekannten Farben und Ausrichtung
+tests/gpu/                 Shader gegen spektrafilm
 ```
 
-**Ablauf je Datei.** Eingebettetes JPEG, dann Vorschau, ab 50 % Zoom die volle Auflösung. Das lineare Bild geht als `rgba16float` auf die Grafikkarte, mit eingerechneter Randaufhellung. Daraus rechnet der Shader den Abzug in eine zweite Textur. Beide bleiben für den Vergleich im Grafikspeicher.
+**Ablauf je Datei.** Eingebettetes JPEG, dann Vorschau (längste Kante höchstens 1600), die volle Auflösung erst ab 1,5-facher Vergrößerung der Vorschau oder für den Export. Liegt sie vor, zeigt sie jede Zoomstufe, mit demselben Korn wie der Export.
 
 ## Entscheidungen
 
@@ -71,24 +68,27 @@ tests/helpers/makeDng.ts   Erzeugt ein Bayer-DNG mit bekannten Farben und Ausric
 
 ## Filmmodell
 
-- **Aufteilung.** Was nur am Film oder Papier hängt, rechnet `reference/export_data.py` mit spektrafilm selbst (vor allem die Tabelle der Spektralrekonstruktion, 192 × 192 je Film). Was an Reglern hängt, rechnet `setup.ts`. Pro Pixel rechnet `shader.ts`.
-- **Papierkurven** kommen aus dem angepassten Kurvenmodell (`density_curves_model`), nicht aus den gespeicherten `density_curves`.
-- **Belichtungsautomatik** wirkt nur auf den Film. Der Abzug kompensiert sie nicht, die Belichtungskorrektur des Reglers dagegen schon. Der Wert kommt aus der Vorschau und gilt auch für die volle Auflösung.
-- **Reihenfolge der Schritte** wie in spektrafilm, mit dessen Voreinstellungen samt CAM16-UCS-Kompression.
-- **Noch nicht drin** (Phase 3): Korn, Halation und Streuung, die räumliche Diffusion der Kuppler, Glare und die Schärfung des Scans.
-- **Näherungen**, auch in der App genannt: Spektrum aus RGB rekonstruiert, Kupplerstärken von spektrafilm geschätzt („eyeballed“).
+- **Aufteilung.** Was nur am Film oder Papier hängt, rechnet `reference/export_data.py` mit spektrafilm selbst (vor allem die Tabelle der Spektralrekonstruktion). Was an Reglern hängt, rechnet `setup.ts`, je Pixel `shader.ts`.
+- **Reihenfolge je Kachel.** Belichtung mit Lichterschätzung, Streuung, Halation, Dichtekurven, Diffusion der Kuppler, Korn, Abzug, Scan, Schärfung.
+- **Filter wie in spektrafilm.** Unter Sigma 3 ein Gaußfilter mit Radius 3σ, darüber der rekursive Filter nach Young und van Vliet. Eine abgeschnittene Gaußkurve ergab neben hellen Lichtern bis zu 0,3 Dichte Abweichung.
+- **Korn.** Poisson über die Körner und Binomial über die Entwicklung sind zusammen wieder Poisson, der Shader zieht deshalb nur einmal. Unter 20 Körnern exakt, darüber als Normalverteilung.
+- **Weiter Ausläufer der Kuppler** (Sigma bis 80 Pixel) wird einmal über das ganze Bild in kleiner Auflösung gerechnet, damit die Kachelränder klein bleiben.
+- **Global vor den Kacheln:** Belichtungsautomatik, höchster Rohwert für die Lichterschätzung, der Ausläufer.
+- **Kacheln** sind ohne Korn identisch (Abweichung 0,00001). Mit Korn kippt in etwa einem von 100 000 Werten eine Ziehung um ein Korn, weil die Dichten in der letzten Gleitkommastelle abweichen. Eine Kante entsteht nicht.
+- **Vorschau und Korn.** In der verkleinerten Vorschau wird das Korn für die größeren Pixel gezogen. Es ist statistisch richtig, aber nicht Pixel für Pixel dasselbe wie im Export. Ab der vollen Auflösung zeigt jede Zoomstufe das Korn des Exports.
+- **Näherungen**, auch in der App genannt: Spektrum aus RGB, Kupplerstärken geschätzt, Korngröße für alle Filme gleich (spektrafilm hat keine Werte je Film), Halation-Presets, Push/Pull, Lichterschätzung mit +2 EV bei übersteuertem Sensor.
+- **Push/Pull** ist Unterbelichtung plus `density_curve_gamma` (1,17 und 1,25, abgelesen an den Portra-800-Profilen). Bei +2 werden die Schatten flau und das Mittelgrau dunkler. Mit Portra 800 in Phase 4 kommen die echten Push-Profile.
+- **Belichtung** wird im Abzug ausgeglichen, wie in spektrafilm.
+- **Glare** ist nur als Mittelwert enthalten, ohne sein Rauschen.
+- **Export** ist ein JPEG (Qualität 0,93) im Anzeigefarbraum, ohne Metadaten.
 
 ## Referenzvergleich
 
-Shader gegen spektrafilm, ohne räumliche und zufällige Effekte, Ziel war ein mittleres ΔE00 unter 1 und ein Maximum unter 3.
+Ohne Korn und räumliche Effekte (Ziel ΔE00 Mittel unter 1, Maximum unter 3): sieben Fälle mit Portra 400 und 500T, Mittel 0,002, Maximum 0,0034.
 
-| Fall | Mittel | Maximum |
-|---|---|---|
-| Graukeil, 29 Stufen | 0,0019 | 0,0033 |
-| Farbtafel | 0,0017 | 0,0032 |
-| Farbwürfel, 729 Werte | 0,0013 | 0,0032 |
-| Farbtafel mit +1 EV | 0,0016 | 0,0029 |
-| Farbwürfel in Display P3 | 0,0001 | 0,0003 |
+Heller Punkt mit Halation, Streuung und Kupplern, vier Fälle: Dichte höchstens 0,009 Abweichung, ΔE00 höchstens 0,51.
+
+Korn, sechs Dichtestufen je Film (Ziel 5 %): Mittelwert 0,11 %, Streuung höchstens 0,69 %.
 
 ## Randaufhellung
 
@@ -98,21 +98,24 @@ iPhone-DNGs tragen `FixVignetteRadial` in `OpcodeList3`, in den Ecken ein Faktor
 
 Elf Dateien, gleiche Einstellungen, pixelweise. Die Vorschau ist bitgleich. Die volle Auflösung stimmt mit rawpy auf einem Thread bis auf einzelne Pixel überein (mittleres ΔE00 0,0000, Maximum 0,66). Mit mehreren Threads ist rawpy selbst nicht wiederholbar (rund 0,1 % der Werte). Beide nutzen LibRaw, der Vergleich prüft also unseren Build und unsere Einstellungen, nicht LibRaws Verfahren.
 
-## Gemessen (einfacher Windows-Laptop mit integrierter Grafik, Chrome, X-T1-RAF)
+## Gemessen (einfacher Windows-Laptop mit integrierter Grafik, Chrome)
 
-| Schritt | Zeit |
-|---|---|
-| Vorschau sichtbar, mit Film | 4 bis 6 s |
-| Volle Auflösung, mit Film | 14 bis 20 s |
-| davon Film und Grafik für 16 MP | rund 1 s |
+| Schritt | X-T1-RAF, 16 MP | iPhone-DNG, 12 MP |
+|---|---|---|
+| Vorschau sichtbar | 6 bis 8 s | 4 s |
+| Regler Druckfarbe, Korn | 70 bis 90 ms | |
+| Regler Belichtung, Halation (Ziel unter 100 ms) | 150 bis 180 ms | |
+| Film in voller Auflösung | 5 bis 9 s | 3 s |
+| Export (Ziel unter 30 s) | 26 bis 34 s | 13 s |
 
-WASM-Speicher 284 MiB, dazu bei 16 MP rund 350 MB Grafikspeicher für zwei Texturen. Die Zeiten schwanken stark mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
+Die Zeiten schwanken mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
 
 ## Offen
 
-- Das Demosaicing braucht den größten Teil des Export-Ziels von 30 s. Möglichkeiten sind ein eigener LibRaw-Build oder ein Demosaicing auf der Grafikkarte.
-- Die X-Trans-Vorschau ist mit 4 bis 6 s träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
-- Für die Regler in Phase 3 muss die Vorschau verkleinert gerechnet werden.
+- Export der X-T1 liegt je nach Gerätezustand über 30 s. Das Demosaicing braucht davon 15 bis 21 s. Möglichkeiten sind ein eigener LibRaw-Build oder ein Demosaicing auf der Grafikkarte.
+- Belichtung und Halation liegen über 100 ms.
+- Die X-Trans-Vorschau ist träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
+- Der Halationshof von „500T ohne Lichtschutz“ ist schmal. Er folgt den Werten von spektrafilm (50 µm). Ob der Look gefällt, entscheidet sich an echten Nachtfotos.
 - Lizenz der Daten zur spektralen Rekonstruktion (`data/luts/spectral_upsampling`, von hanatos) ist in spektrafilm nicht eindeutig. Vorläufig wie der Code unter GPL-3.0.
 
 ## Lizenzen

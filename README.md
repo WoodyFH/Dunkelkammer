@@ -2,7 +2,9 @@
 
 Eine Web-App, die RAW-Fotos wie analogen Film entwickelt. Belichtung, Entwicklung, Abzug und Scan werden simuliert, komplett auf dem eigenen Gerät. Kein Server, kein Konto, kein Tracking.
 
-Das Projekt steht am Anfang. Bisher entwickelt es RAW-Dateien auf Kodak Portra 400 mit Abzug auf Portra Endura, noch ohne Korn und Halation. Nötig ist ein Browser mit WebGPU.
+Ausprobieren: https://woodyfh.github.io/Dunkelkammer/
+
+Bisher gibt es Portra 400, Vision3 500T und 500T ohne Lichtschutz, mit Korn, Halation, fünf Reglern und Export als JPEG. Nötig ist ein Browser mit WebGPU, also aktuelles Chrome oder Edge oder Safari ab iOS 26.
 
 ## Starten
 

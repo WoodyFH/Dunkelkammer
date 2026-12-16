@@ -79,7 +79,8 @@ function curve(
 }
 
 export function developSimple(setup: FilmSetup, table: Float64Array, log: number[]): Triple {
-  return [0, 1, 2].map((c) => curve(table, c, log[c]!, setup.filmLog)) as Triple;
+  // Steilere Entwicklung staucht die Achse, deshalb mal Gamma.
+  return [0, 1, 2].map((c) => curve(table, c, log[c]! * setup.gamma, setup.filmLog)) as Triple;
 }
 
 /** Entwicklung mit DIR-Kupplern: dichte Schichten hemmen sich und die anderen. */

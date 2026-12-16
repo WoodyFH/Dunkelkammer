@@ -40,13 +40,14 @@ body {
 header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  justify-content: flex-end;
+  gap: 8px;
   min-height: 64px;
   padding: 8px 16px;
 }
 
 h1 {
+  margin-right: auto;
   font-size: 20px;
   font-weight: 600;
 }
@@ -109,7 +110,7 @@ main {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 64dvh;
+  height: 58dvh;
   padding: 8px 16px;
 }
 
@@ -219,33 +220,6 @@ aside {
   font-size: 14px;
 }
 
-.film .note {
-  margin-top: 4px;
-  color: var(--text-muted);
-}
-
-.about {
-  max-width: 48ch;
-  color: var(--text-muted);
-  font-size: 14px;
-  text-align: left;
-}
-
-.about summary {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  cursor: pointer;
-}
-
-.about p {
-  margin-top: 8px;
-}
-
-.about a {
-  color: var(--text);
-}
-
 dl div {
   display: flex;
   justify-content: space-between;
@@ -264,13 +238,233 @@ dd {
   font-variant-numeric: tabular-nums;
 }
 
-pre {
-  font: 400 14px/1.5 ui-monospace, Consolas, monospace;
+.note {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.header-export button,
+.panel-export button {
+  white-space: nowrap;
+}
+
+.panel-export {
+  display: none;
+}
+
+.films {
+  border: 0;
+  min-width: 0;
+}
+
+.films legend {
   margin-bottom: 8px;
+  color: var(--text-muted);
+}
+
+/* Am Handy eine waagrecht scrollbare Leiste. */
+.films > div {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.films label {
+  position: relative;
+  flex: none;
+}
+
+.films input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.films span {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-s);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.films input:checked + span {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.films input:focus-visible + span {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tabs {
+  display: flex;
+  justify-content: space-between;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.tabs button {
+  flex: 1 0 auto;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.tabs button[aria-pressed='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.group[data-active='false'] {
+  display: none;
+}
+
+.slider-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.slider-head label {
+  flex: 1;
+}
+
+.reset {
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.reset[data-hidden='true'] {
+  visibility: hidden;
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+}
+
+.value input {
+  width: 9ch;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-s);
+  background: var(--bg);
+  color: var(--text);
+  font: 400 16px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Der Startwert steht als Strich unter der Bahn. Die 12px sind der halbe Knopf. */
+.track {
+  position: relative;
+}
+
+.track input {
+  width: 100%;
+  height: 44px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.track input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--control);
+}
+
+.track input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.track input::-moz-range-track {
+  height: 4px;
+  background: var(--control);
+}
+
+.track input::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.track input:focus-visible::-webkit-slider-thumb {
+  background: var(--accent);
+}
+
+.marker {
+  position: absolute;
+  bottom: 4px;
+  left: calc(12px + (100% - 24px) * var(--standard));
+  width: 2px;
+  height: 8px;
+  background: var(--text-muted);
+}
+
+.facts summary,
+.about summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
 }
 
 figcaption {
   color: var(--text-muted);
+}
+
+@media (max-width: 439px) {
+  /* Platz für Öffnen und Exportieren, der Name bleibt für Screenreader. */
+  header h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 @media (min-width: 900px) {
@@ -282,6 +476,32 @@ figcaption {
     min-height: 0;
     grid-template-columns: minmax(0, 1fr) 320px;
     grid-template-rows: minmax(0, 1fr);
+  }
+
+  .header-export {
+    display: none;
+  }
+
+  .panel-export {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    bottom: -16px;
+    margin: auto -16px -16px;
+    padding: 16px;
+    background: var(--surface);
+  }
+
+  .films > div {
+    flex-direction: column;
+  }
+
+  .tabs {
+    display: none;
+  }
+
+  .group[data-active='false'] {
+    display: flex;
   }
 
   .stage {

@@ -72,7 +72,41 @@ def exposure_pattern() -> np.ndarray:
     return np.repeat(value[:, :, None], 3, axis=2)
 
 
+def grain_statistics(film: str, paper: str) -> list:
+    """Mittelwert und Streuung je Dichtestufe, mit Korn und räumlichen Effekten."""
+    results = []
+    for ev in [-3.0, -1.0, 0.0, 1.0, 2.0, 4.0]:
+        params = init_params(film, paper)
+        params.io.input_color_space = INPUT_SPACE
+        params.io.output_color_space = OUTPUT_SPACE
+        params.camera.auto_exposure = False
+        params.camera.film_format_mm = 35.0 * 512 / 4934
+        params.print_render.glare.active = False
+        params = digest_params(params)
+        pipeline = SimulationPipeline(params)
+        image = np.full((512, 512, 3), MIDGRAY * 2.0**ev)
+        inner = (slice(32, -32), slice(32, -32))
+        cmy = np.asarray(pipeline.process(image, collect="cmy_film"))[inner]
+        rgb = np.asarray(pipeline.process(image, collect="rgb_out"))[inner]
+        results.append({
+            "ev": ev,
+            "cmyMean": [round(float(v), 6) for v in cmy.mean(axis=(0, 1))],
+            "cmyStd": [round(float(v), 6) for v in cmy.std(axis=(0, 1))],
+            "rgbMean": [round(float(v), 6) for v in rgb.mean(axis=(0, 1))],
+            "rgbStd": [round(float(v), 6) for v in rgb.std(axis=(0, 1))],
+        })
+        print(f"Korn {film} {ev:+.0f} EV  cmy {cmy.mean(axis=(0, 1)).round(3)}  std {cmy.std(axis=(0, 1)).round(4)}")
+    return results
+
+
+def profile_of(array: np.ndarray, radii: list[int]) -> list:
+    """Werte entlang der Zeile durch die Mitte, je Abstand vom Zentrum."""
+    center = array.shape[0] // 2
+    return [[round(float(v), 6) for v in array[center, center + r]] for r in radii]
+
+
 def run(name: str, image: np.ndarray, film: str, paper: str, *,
+        boost_ev: float = 0.0,
         spatial: bool, halation: tuple[str, str] | None = None,
         film_format_mm: float = 35.0, exposure_ev: float = 0.0,
         output_space: str = OUTPUT_SPACE) -> dict:
@@ -80,6 +114,7 @@ def run(name: str, image: np.ndarray, film: str, paper: str, *,
     if halation:
         # Das Preset hängt an den Angaben im Profil.
         params.film.info.use, params.film.info.antihalation = halation
+    params.film_render.halation.boost_ev = boost_ev
     params.io.input_color_space = INPUT_SPACE
     params.io.input_cctf_decoding = False
     params.io.output_color_space = output_space
@@ -159,16 +194,45 @@ def main() -> None:
     auto_ev = measure_autoexposure_ev(
         resize.small_preview(pattern), INPUT_SPACE, False, method="center_weighted"
     )
+    cases += [
+        run("graukeil_500t", gray_wedge(), *tungsten, spatial=False),
+        run("farbtafel_500t", color_chart(), *tungsten, spatial=False),
+    ]
+
+    radii = [0, 2, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 160, 320]
+    night = []
+    for name, stock, options in [
+        ("nachtpunkt_500t", tungsten, {}),
+        ("nachtpunkt_500t_ohne_schutz", tungsten, {"halation": ("cine", "no")}),
+        ("nachtpunkt_500t_ohne_schutz_boost", tungsten,
+         {"halation": ("cine", "no"), "boost_ev": 2.0}),
+        ("nachtpunkt_portra400", portra, {}),
+    ]:
+        image = night_point()
+        values = run(name, image, *stock, spatial=True, film_format_mm=crop_mm, **options)
+        entry = {key: values[key] for key in ("name", "film", "paper")}
+        entry["ohneSchutz"] = "halation" in options
+        entry["boostEv"] = options.get("boost_ev", 0.0)
+        entry["radii"] = radii
+        for tap in ("cmy_film", "rgb_out"):
+            full = np.array(values[tap]).reshape(1024, 1024, 3)
+            entry[tap] = profile_of(full, radii)
+        night.append(entry)
+
+    grain = {
+        "kodak_portra_400": grain_statistics(*portra),
+        "kodak_vision3_500t": grain_statistics(*tungsten),
+    }
+
     FIXTURES.parent.mkdir(parents=True, exist_ok=True)
     FIXTURES.write_text(
-        json.dumps({"autoExposureEv": float(auto_ev), "cases": cases}, separators=(",", ":")) + "\n",
+        json.dumps(
+            {"autoExposureEv": float(auto_ev), "cases": cases, "night": night, "grain": grain},
+            separators=(",", ":"),
+        ) + "\n",
         encoding="utf-8",
     )
     print(f"Belichtungsautomatik: {auto_ev:.4f} EV")
-
-    run("nachtpunkt_500t", night_point(), *tungsten, spatial=True, film_format_mm=crop_mm)
-    run("nachtpunkt_500t_ohne_schutz", night_point(), *tungsten, spatial=True,
-        halation=("cine", "no"), film_format_mm=crop_mm)
 
 
 if __name__ == "__main__":

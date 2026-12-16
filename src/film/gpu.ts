@@ -1,7 +1,7 @@
 /** Rechnet das Filmmodell auf der Grafikkarte. */
 import { M16_INVERSE } from './cam16.ts';
 import type { Matrix } from './data.ts';
-import { filmShader, tableLayout, TILE, type TableLayout } from './shader.ts';
+import { filmShader, tableLayout, type TableLayout } from './shader.ts';
 import type { FilmSetup } from './setup.ts';
 
 const M16: Matrix = [
@@ -10,12 +10,12 @@ const M16: Matrix = [
   [-0.002079, 0.048952, 0.953127],
 ];
 
-/** Sieben 3×3-Matrizen (je 12 Floats) und acht vec4. */
-const PARAM_FLOATS = 7 * 12 + 8 * 4;
+/** Sieben 3×3-Matrizen (je 12 Floats) und neun vec4. */
+const PARAM_FLOATS = 7 * 12 + 9 * 4;
 
 interface Programs {
   layout: TableLayout;
-  image: GPUComputePipeline;
+  module: GPUShaderModule;
   values: GPUComputePipeline;
 }
 
@@ -31,26 +31,29 @@ function build(device: GPUDevice, layout: TableLayout): Promise<Programs> {
         const first = errors[0]!;
         throw new Error(`Shaderfehler in Zeile ${first.lineNum}: ${first.message}`);
       }
-      const pipeline = (entryPoint: string) =>
-        device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } });
-      const [image, values] = await Promise.all([
-        pipeline('developImage'),
-        pipeline('developValues'),
-      ]);
-      return { layout, image, values };
+      const values = await device.createComputePipelineAsync({
+        layout: 'auto',
+        compute: { module, entryPoint: 'developValues' },
+      });
+      return { layout, module, values };
     })();
     programs.set(device, cached);
   }
   return cached;
 }
 
+/** Tabellen und Kennwerte auf der Grafikkarte, für Kacheln und Einzelwerte. */
 export class FilmProcessor {
   private constructor(
     private readonly device: GPUDevice,
     private readonly programs: Programs,
-    private readonly params: GPUBuffer,
-    private readonly tables: GPUBuffer,
+    readonly params: GPUBuffer,
+    readonly tables: GPUBuffer,
   ) {}
+
+  get module(): GPUShaderModule {
+    return this.programs.module;
+  }
 
   static async create(device: GPUDevice, setup: FilmSetup): Promise<FilmProcessor> {
     const [, , lightnessCount] = setup.output.lightnessGrid;
@@ -87,6 +90,7 @@ export class FilmProcessor {
     put(layout.paperLight, setup.paperLight, 3);
     put(layout.paperSpectral, setup.paperSpectral, 4);
     put(layout.scanLight, setup.scanLight, 3);
+    put(layout.curvesLayers, setup.curvesLayers, 3);
     tables.set(setup.maxChroma, layout.maxChroma * 4);
     this.device.queue.writeBuffer(this.tables, 0, tables);
 
@@ -120,6 +124,7 @@ export class FilmProcessor {
     vector(...setup.output.lightnessGrid, setup.output.hueCount);
     vector(...setup.knee, setup.output.whiteJp);
     vector(...setup.lightnessKnee);
+    vector(setup.gamma);
     this.device.queue.writeBuffer(this.params, 0, params);
   }
 
@@ -131,47 +136,6 @@ export class FilmProcessor {
         { binding: 1, resource: { buffer: this.tables } },
       ],
     });
-  }
-
-  /**
-   * Entwickelt `source` (lineares Rec.2020) nach `target` (lineares Licht im
-   * Ausgabefarbraum). Jede Kachel ist ein eigener Auftrag, damit schwache
-   * Grafikkarten nicht in eine Zeitsperre laufen.
-   */
-  async developImage(source: GPUTexture, target: GPUTexture): Promise<void> {
-    const pipeline = this.programs.image;
-    const offset = this.device.createBuffer({
-      size: 16,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    const global = this.shared(pipeline);
-    const images = this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(1),
-      entries: [
-        { binding: 0, resource: source.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
-        { binding: 1, resource: target.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
-        { binding: 2, resource: { buffer: offset } },
-      ],
-    });
-
-    for (let y = 0; y < source.height; y += TILE) {
-      for (let x = 0; x < source.width; x += TILE) {
-        this.device.queue.writeBuffer(offset, 0, new Uint32Array([x, y, 0, 0]));
-        const encoder = this.device.createCommandEncoder();
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, global);
-        pass.setBindGroup(1, images);
-        pass.dispatchWorkgroups(
-          Math.ceil(Math.min(TILE, source.width - x) / 8),
-          Math.ceil(Math.min(TILE, source.height - y) / 8),
-        );
-        pass.end();
-        this.device.queue.submit([encoder.finish()]);
-      }
-    }
-    await this.device.queue.onSubmittedWorkDone();
-    offset.destroy();
   }
 
   /**

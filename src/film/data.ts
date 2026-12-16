@@ -9,6 +9,8 @@ export type Matrix = [Triple, Triple, Triple];
 /** null steht für eine Wellenlänge ohne Messwert. */
 type Value = number | null;
 
+export type HalationPreset = 'strong' | 'weak' | 'no';
+
 export interface FilmData {
   stock: string;
   name: string;
@@ -25,6 +27,34 @@ export interface FilmData {
   channelDensity: Value[][];
   baseDensity: Value[];
   neutralFiltersCmy: Triple;
+  /** [Stützstelle][Teilschicht][Farbschicht] */
+  densityCurvesLayers: Value[][][];
+  antihalation: HalationPreset;
+  halation: {
+    presets: Record<HalationPreset, { strength: Triple; firstSigmaUm: Triple }>;
+    bounces: number;
+    bounceDecay: number;
+    scatterCoreUm: Triple;
+    scatterTailUm: Triple;
+    scatterTailWeight: Triple;
+    boostRange: number;
+    protectEv: number;
+  };
+  couplerDiffusion: { sizeUm: number; tailUm: number; tailWeight: number };
+  grain: {
+    particleAreaUm2: number;
+    particleScale: Triple;
+    particleScaleLayers: Triple;
+    densityMin: Triple;
+    uniformity: Triple;
+    blurPixels: number;
+    blurDyeClouds: number;
+  };
+  glarePercent: number;
+  /** Radius in Pixeln und Stärke der Schärfung beim Scan. */
+  unsharpMask: [number, number];
+  /** [Gewicht, Sigma je Abklinglänge] der Gaußkurven für den exponentiellen Ausläufer. */
+  exponentialFit: [number, number][];
 }
 
 export interface PaperData {
