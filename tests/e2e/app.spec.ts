@@ -419,7 +419,7 @@ test('Filmliste mit Beschreibungen, auch per Tastatur', async ({ page }) => {
   // Pfeiltaste wählt und lässt die Liste offen, Enter schließt sie.
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('.picker-list')).toBeVisible();
-  await expect(filmButton(page)).toContainText('Portra 800');
+  await expect(filmButton(page)).toContainText('Portra 160');
   await page.keyboard.press('Enter');
   await expect(page.locator('.picker-list')).toBeHidden();
 });
@@ -475,14 +475,14 @@ test('Portra 800 nimmt für plus 1 und 2 die Push-Profile', async ({ page }) => 
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('Kontaktbogen zeigt acht Filme und wählt per Antippen', async ({ page }) => {
+test('Kontaktbogen zeigt alle Filme und wählt per Antippen', async ({ page }) => {
   await page.goto('/');
   await openDng(page, 1600, 1200);
   await expect(stage(page)).toHaveAttribute('data-resolution', 'preview');
   await page.getByRole('button', { name: 'Kontaktbogen' }).click();
   const sheet = page.locator('dialog.sheet');
-  await expect(sheet.locator('li')).toHaveCount(8);
-  await expect(sheet.locator('canvas')).toHaveCount(8, { timeout: 60_000 });
+  await expect(sheet.locator('li')).toHaveCount(19);
+  await expect(sheet.locator('canvas')).toHaveCount(19, { timeout: 60_000 });
   await page.screenshot({ path: 'test-results/bogen-bayer.png' });
   await sheet.getByRole('button', { name: 'Ektar 100' }).click();
   await expect(sheet).toBeHidden();
@@ -527,6 +527,34 @@ test('Läuft nach dem ersten Besuch ohne Netz', async ({ page, context }) => {
   await expect(exportButton(page).filter({ visible: true })).toBeEnabled();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await context.setOffline(false);
+});
+
+test('Belichtung macht heller, der Expertenmodus wirkt und lässt sich zurücksetzen', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await expect(stage(page)).toHaveAttribute('data-resolution', /preview|full/, { timeout: 60_000 });
+  const gray = async () => (await screenColors(page, [FIELDS[0]!]))[0]![1]!;
+  const start = await gray();
+
+  await slider(page, 'Belichtung').fill('1');
+  await expect.poll(gray).toBeGreaterThan(start + 10);
+  await reset(page, 'Belichtung').click();
+  await expect.poll(async () => Math.abs((await gray()) - start)).toBeLessThan(3);
+
+  await page.getByText('Expertenmodus').click();
+  await slider(page, 'Druckbelichtung').fill('1');
+  await expect.poll(gray).toBeLessThan(start - 10);
+  await reset(page, 'Druckbelichtung').click();
+  await expect.poll(async () => Math.abs((await gray()) - start)).toBeLessThan(3);
+
+  await page.getByLabel('Papier').selectOption({ label: 'Ektacolor Edge' });
+  await expect(page.getByText('Abzug auf Ektacolor Edge.')).toBeVisible();
+  await expect(page.locator('.expert .tag', { hasText: 'geändert' })).toBeVisible();
+
+  await chooseFilm(page, 'Velvia 100');
+  await expect(page.getByLabel('Papier')).toBeDisabled();
+  await expect(slider(page, 'Druckbelichtung')).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('Manifest für den Home-Bildschirm', async ({ page }) => {

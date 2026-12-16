@@ -168,8 +168,8 @@ export function developPixel(setup: FilmSetup, r: number, g: number, b: number):
   }
 
   const printRaw = throughDyes(cmyFilm, setup.filmSpectral, setup.paperLight);
-  const logPrint = printRaw.map((v) =>
-    log10Safe(10 ** log10Safe(v * setup.printFactor)),
+  const logPrint = printRaw.map((v, c) =>
+    log10Safe(10 ** log10Safe(v * setup.printFactor + setup.preflash[c]!)),
   ) as Triple;
   const cmyPrint = [0, 1, 2].map((c) =>
     curve(setup.printCurves, c, logPrint[c]!, setup.printLog),

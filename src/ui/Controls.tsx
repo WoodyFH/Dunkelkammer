@@ -47,9 +47,6 @@ export function Controls({ film, settings, standard, onChange }: Props) {
           value={settings.exposureEv}
           standard={standard.exposureEv}
           onChange={(exposureEv) => onChange({ exposureEv })}
-          note={
-            slide ? 'Mehr Licht macht das Dia heller.' : 'Der Abzug gleicht die Helligkeit aus.'
-          }
         />
       </div>
 

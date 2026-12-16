@@ -25,6 +25,26 @@ export interface Settings {
   warm: number;
   /** Druckfarbe: grün (−50) bis magenta (+50), in CC-Einheiten am Magentafilter. */
   tint: number;
+
+  // ---- Expertenmodus, alle Faktoren 1 = wie im Profil ----
+  /** Lange Kante des Filmformats in Millimetern. */
+  formatMm: number;
+  /** Papier statt des zum Film gehörenden. */
+  paper?: string;
+  /** Belichtung des Abzugs in Blendenstufen, mehr macht ihn dunkler. */
+  printEv: number;
+  /** Vorbelichtung des Papiers wie enlarger.preflash_exposure. */
+  preflash: number;
+  /** Stärke der DIR-Kuppler insgesamt. */
+  couplers: number;
+  /** Anteil zwischen den Schichten, er trägt die Sättigung. */
+  saturation: number;
+  /** Radius der Halation. */
+  halationSize: number;
+  /** Stärke der Schärfung beim Scan. */
+  sharpen: number;
+  /** Lichterschätzung in Stufen. Ohne Angabe nach dem Foto. */
+  boostEv?: number;
 }
 
 export const HALATION_AT: Record<HalationPreset, number> = { strong: 0, weak: 50, no: 100 };
@@ -37,6 +57,13 @@ export const NEUTRAL_SETTINGS: Settings = {
   halation: 0,
   warm: 0,
   tint: 0,
+  formatMm: 35,
+  printEv: 0,
+  preflash: 0,
+  couplers: 1,
+  saturation: 1,
+  halationSize: 1,
+  sharpen: 1,
 };
 
 /** Startwerte eines Films, mit der Lichtschutzschicht aus seinem Profil. */
@@ -110,6 +137,11 @@ export interface FilmSetup {
   lightnessKnee: Triple;
   halation: { strength: Triple; firstSigmaUm: Triple };
   grainSize: number;
+  /** Licht, das die Vorbelichtung dem Papier gibt. */
+  preflash: Triple;
+  /** Lange Kante des Films in Mikrometern. */
+  longUm: number;
+  unsharpAmount: number;
 }
 
 const flat = (rows: (number | null)[][]) => Float64Array.from(rows.flat(), (v) => v ?? 0);
@@ -126,14 +158,66 @@ function spectral(channel: (number | null)[][], base: (number | null)[]) {
   return { values, valid };
 }
 
+/**
+ * Kuppler mit anderer Stärke. Die Kurven vor den Kupplern werden dann neu
+ * bestimmt wie in compute_density_curves_before_dir_couplers, damit ein
+ * Graukeil gleich bleibt.
+ */
+function couplersAt(film: FilmData, amount: number, saturation: number) {
+  if (amount === 1 && saturation === 1) {
+    return { matrix: film.couplerMatrix, before: flat(film.densityCurvesBeforeCouplers) };
+  }
+  const matrix = film.couplerMatrix.map((row, donor) =>
+    row.map((v, receiver) => v * amount * (donor === receiver ? 1 : saturation)),
+  ) as Matrix;
+
+  const curves = film.densityCurvesNormalized.map((row) => row.map((v) => v ?? NaN));
+  const n = curves.length;
+  const [lo, hi] = film.logExposure;
+  const axis = Array.from({ length: n }, (_, i) => lo + ((hi - lo) * i) / (n - 1));
+  const positive = film.type === 'positive';
+  const max = [0, 1, 2].map((k) => Math.max(...curves.map((r) => r[k]!).filter(Number.isFinite)));
+  const before = new Float64Array(n * 3);
+  for (let c = 0; c < 3; c++) {
+    const shifted = axis.map((x, i) => {
+      let inhibitor = 0;
+      for (let k = 0; k < 3; k++) {
+        const density = curves[i]![k]!;
+        inhibitor += (positive ? max[k]! - density : density) * matrix[k]![c]!;
+      }
+      return x - inhibitor;
+    });
+    for (let i = 0; i < n; i++) {
+      const value = interpolate(axis[i]!, shifted, curves, c);
+      before[i * 3 + c] = Number.isFinite(value) ? value : 0;
+    }
+  }
+  return { matrix, before };
+}
+
+/** np.interp auf der Spalte c, außerhalb mit den Randwerten. */
+function interpolate(x: number, xs: number[], ys: number[][], c: number): number {
+  const last = xs.length - 1;
+  if (x <= xs[0]!) return ys[0]![c]!;
+  if (x >= xs[last]!) return ys[last]![c]!;
+  let a = 0;
+  let b = last;
+  while (b - a > 1) {
+    const mid = (a + b) >> 1;
+    if (xs[mid]! <= x) a = mid;
+    else b = mid;
+  }
+  return ys[a]![c]! + ((x - xs[a]!) / (xs[b]! - xs[a]!)) * (ys[b]![c]! - ys[a]![c]!);
+}
+
 /** Zwischen den Presets strong, weak und no der Lichtschutzschicht. */
-function halationAt(film: FilmData, value: number) {
+function halationAt(film: FilmData, value: number, size: number) {
   const { strong, weak, no } = film.halation.presets;
   const [from, to, t] = value <= 50 ? [strong, weak, value / 50] : [weak, no, (value - 50) / 50];
   const mix = (a: Triple, b: Triple) => a.map((v, i) => v + (b[i]! - v) * t) as Triple;
   return {
     strength: mix(from.strength, to.strength),
-    firstSigmaUm: mix(from.firstSigmaUm, to.firstSigmaUm),
+    firstSigmaUm: mix(from.firstSigmaUm, to.firstSigmaUm).map((v) => v * size) as Triple,
   };
 }
 
@@ -194,6 +278,8 @@ export function prepare(
     Math.max(...film.densityCurvesNormalized.map((row) => row[k] ?? 0)),
   ) as Triple;
 
+  const couplers = couplersAt(film, settings.couplers, settings.saturation);
+
   const setup: FilmSetup = {
     film,
     inputToXyz: film.inputToXyz,
@@ -205,9 +291,9 @@ export function prepare(
     direct,
     filmLog: film.logExposure,
     curvesNormalized,
-    curvesBeforeCouplers: flat(film.densityCurvesBeforeCouplers),
+    curvesBeforeCouplers: couplers.before,
     curvesLayers: Float64Array.from(film.densityCurvesLayers.flat(2), (v) => v ?? 0),
-    couplerMatrix: film.couplerMatrix,
+    couplerMatrix: couplers.matrix,
     positive: film.type === 'positive',
     densityMax,
     filmSpectral: filmSide.values,
@@ -228,10 +314,34 @@ export function prepare(
     ),
     knee: common.gamut.knee,
     lightnessKnee: common.gamut.lightness,
-    halation: halationAt(film, settings.halation),
+    halation: halationAt(film, settings.halation, settings.halationSize),
     grainSize: settings.grainSize,
+    preflash: [0, 0, 0],
+    longUm: settings.formatMm * 1000,
+    unsharpAmount: film.unsharpMask[1] * settings.sharpen,
   };
-  if (paper) setup.printFactor = midgrayFactor(setup, flat(film.densityCurves), filmEv);
+  if (paper) {
+    // Der Abzug gleicht nur die Unterbelichtung beim Push aus, nicht den
+    // Regler „Belichtung“.
+    const exposure = 2 ** settings.printEv;
+    setup.printFactor =
+      midgrayFactor(setup, flat(film.densityCurves), -settings.pushStops) * exposure;
+    if (settings.preflash > 0) {
+      // Gleichmäßiges Licht durch den unbelichteten Träger des Negativs, ohne
+      // die Regler für die Druckfarbe (wie spektrafilm).
+      const neutral = film.neutralFilters[paper.stock]!.map((cc) => 10 ** (-cc / 100));
+      for (let l = 0; l < WAVELENGTHS; l++) {
+        if (!filmSide.valid[l]) continue;
+        let light = common.enlargerIlluminant[l]! * 10 ** -filmSide.values[l * 4 + 3]!;
+        for (let i = 0; i < 3; i++) {
+          light *= 1 - (1 - common.dichroicFilters[l]![i]!) * (1 - neutral[i]!);
+        }
+        for (let k = 0; k < 3; k++) {
+          setup.preflash[k]! += light * paper.sensitivity[l]![k]! * settings.preflash * exposure;
+        }
+      }
+    }
+  }
   return setup;
 }
 

@@ -1,17 +1,12 @@
 import { ChevronDown } from 'lucide-react';
 import { useId, useRef, type KeyboardEvent, type ToggleEvent } from 'react';
-import type { Film } from '../film/films.ts';
+import { GROUPS, type Film } from '../film/films.ts';
 
 interface Props {
   films: Film[];
   value: string;
   onChange: (id: string) => void;
 }
-
-const GROUPS = [
-  { title: 'Beliebte', main: true },
-  { title: 'Weitere', main: false },
-];
 
 /**
  * Aufklappliste der Filme, jeder mit einer Zeile Beschreibung. Am Handy kommt
@@ -49,11 +44,11 @@ export function FilmPicker({ films, value, onChange }: Props) {
       </button>
 
       <div ref={list} id={id} popover="auto" className="picker-list" onToggle={opened}>
-        {GROUPS.map(({ title, main }) => (
-          <fieldset key={title}>
+        {GROUPS.map(({ id: group, title }) => (
+          <fieldset key={group}>
             <legend>{title}</legend>
             {films
-              .filter((film) => film.main === main)
+              .filter((film) => film.group === group)
               .map((film) => (
                 <label key={film.id}>
                   <input

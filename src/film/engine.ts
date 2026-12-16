@@ -235,7 +235,8 @@ export class FilmEngine {
     );
     const finalPx = grainOn ? film.grain.blurPixels * scale : 0;
     const grainBlur = [finalPx, finalPx, finalPx];
-    const [unsharpSigma, unsharpAmount] = film.unsharpMask;
+    const unsharpSigma = film.unsharpMask[0];
+    const { unsharpAmount } = setup;
     const unsharpPx = unsharpSigma * scale;
     const unsharp = [unsharpPx, unsharpPx, unsharpPx];
 
@@ -538,7 +539,7 @@ export class FilmEngine {
     if (id === undefined) this.sources.set(source, (id = ++this.sourceCount));
     const upstream = JSON.stringify([
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
-      setup.halation, boost,
+      setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm,
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);
     const reusable = single && !options.capture;

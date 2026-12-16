@@ -50,7 +50,6 @@ const PREVIEW_EDGE = 1600;
 /** Längste Kante eines Bilds im Kontaktbogen, höchstens. */
 const SHEET_EDGE = 520;
 /** Kleinbild: lange Kante 36 mm, hier wie in spektrafilm 35 mm. */
-const FILM_LONG_UM = 35_000;
 
 export class NoWebGpu extends Error {}
 
@@ -237,8 +236,8 @@ export class Renderer {
       const { setup, boost } = look;
       const version = this.version;
       const source = this.input.texture;
-      const sourcePixelUm = FILM_LONG_UM / Math.max(source.width, source.height);
-      const fullPixelUm = FILM_LONG_UM / Math.max(this.fullSize.width, this.fullSize.height);
+      const sourcePixelUm = setup.longUm / Math.max(source.width, source.height);
+      const fullPixelUm = setup.longUm / Math.max(this.fullSize.width, this.fullSize.height);
 
       const stale = this.previewVersion !== version;
       if (!stale && !(this.wantFull && this.complete && this.fullVersion !== version)) return;
@@ -324,8 +323,8 @@ export class Renderer {
           this.engine!.render({
             source,
             level,
-            sourcePixelUm: FILM_LONG_UM / Math.max(source.width, source.height),
-            fullPixelUm: FILM_LONG_UM / Math.max(this.fullSize.width, this.fullSize.height),
+            sourcePixelUm: look.setup.longUm / Math.max(source.width, source.height),
+            fullPixelUm: look.setup.longUm / Math.max(this.fullSize.width, this.fullSize.height),
             target: texture,
             boost: look.boost,
             grain: true,

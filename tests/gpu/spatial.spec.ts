@@ -13,6 +13,7 @@ interface Request {
   film: string;
   paper: string | null;
   halation: number;
+  expert?: Record<string, number>;
   boostEv: number;
   grain: boolean;
   size: number;
@@ -24,7 +25,7 @@ interface Request {
 
 async function render(page: Page, request: Request) {
   return page.evaluate(
-    async ({ film, paper, halation, boostEv, grain, size, image, pixelUm, radii }) => {
+    async ({ film, paper, halation, expert, boostEv, grain, size, image, pixelUm, radii }) => {
       const load = (path: string) => import(/* @vite-ignore */ path);
       const { loadStock } = await load('/src/film/data.ts');
       const { prepare, defaultSettings } = await load('/src/film/setup.ts');
@@ -34,7 +35,7 @@ async function render(page: Page, request: Request) {
       const read = async (path: string) => (await fetch(`/data/${path}`)).arrayBuffer();
 
       const data = await loadStock(read, film, paper, 'srgb');
-      const setup = prepare(data, 'srgb', { ...defaultSettings(data.film), halation });
+      const setup = prepare(data, 'srgb', { ...defaultSettings(data.film), ...expert, halation });
 
       const rgb = new Float32Array(size * size * 3);
       if (image === 'night') {
@@ -114,6 +115,7 @@ for (const night of nightReference) {
       film: night.film,
       paper: night.paper,
       halation: night.ohneSchutz ? 100 : 0,
+      expert: night.expert,
       boostEv: night.boostEv,
       grain: false,
       size,

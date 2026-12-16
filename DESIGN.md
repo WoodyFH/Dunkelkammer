@@ -43,9 +43,17 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 - **Handy quer** (Höhe bis 540 px). Foto links über die volle Höhe, rechts 360 px mit Kopfzeile und Reglern, ein Regler zur Zeit. Die Seite scrollt nicht.
 - **Laptop** (ab 900 × 541 px). Foto links, rechts 320 px mit Filmknopf und allen fünf Reglern, Export unten in der Spalte.
 
-**Filmauswahl** ist eine Aufklappliste mit Namen und einer Zeile Beschreibung je Film, gruppiert in „Beliebte“ und „Weitere“. Am Handy kommt sie als Blatt von unten, sonst liegt sie rechts. Sie ersetzt auf Wunsch die Filmleiste aus dem Auftrag, weil es viele Filme sind.
+**Filmauswahl** ist eine Aufklappliste mit Namen und einer Zeile Beschreibung je Film, gruppiert in „Farbnegativ“, „Kinofilm“ und „Diafilm“, jede Überschrift mit einer Trennlinie. Am Handy kommt sie als Blatt von unten, sonst liegt sie rechts. Sie ersetzt auf Wunsch die Filmleiste aus dem Auftrag, weil es viele Filme sind.
 
-**Kontaktbogen** ist ein Vollbild-Dialog mit dem eigenen Foto auf den acht Hauptfilmen, zwei Spalten, ab 620 px vier.
+**Kontaktbogen** ist ein Vollbild-Dialog mit dem eigenen Foto auf allen Filmen, in denselben Gruppen, zwei Spalten, ab 620 px vier.
+
+## Expertenmodus
+
+Eingeklappt unter den fünf Reglern, mit denselben Reglerzeilen. Er sammelt Filmformat, Papier, Druckbelichtung, Vorbelichtung, Kuppler, Sättigung, Halationsradius, Lichterschätzung und Scanschärfe. Geschätzte Werte tragen „Näherung“.
+
+## Kommende Werkzeuge (noch nicht gebaut)
+
+Ausschnitt, Belichtungsmesser und Masken bedient man im Foto. Solange ein Werkzeug offen ist, ersetzen seine Regler die Filmregler, und „Fertig“ und „Zurücksetzen“ stehen fest an derselben Stelle. Alles lässt sich rückgängig machen. Messmarke, Raster und Maskenränder sind in Weiß mit dunkler Kontur gezeichnet, nie im Akzent, damit sie die Bildfarben nicht stören.
 
 ## Zustände
 

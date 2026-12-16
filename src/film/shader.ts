@@ -82,6 +82,8 @@ struct Params {
   lightnessKnee: vec4f,
   // Gamma der Entwicklung (Push/Pull)
   push: vec4f,
+  // Vorbelichtung des Papiers
+  preflash: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -300,7 +302,7 @@ fn developPixel(rgb: vec3f) -> Taps {
   var scanned = out.cmyFilm;
   if (p.print.w < 0.5) {
     let printRaw = throughDyes(out.cmyFilm, FILMSPECTRAL, PAPERLIGHT);
-    out.logPrint = log10Safe(printRaw * p.print.x);
+    out.logPrint = log10Safe(printRaw * p.print.x + p.preflash.rgb);
     out.cmyPrint = curve(PRINTCURVES, out.logPrint, p.print.y, p.print.z);
     scanned = out.cmyPrint;
   }
@@ -514,7 +516,7 @@ fn printAndScan(cmyFilm: vec3f) -> vec3f {
   var scanned = cmyFilm;
   if (p.print.w < 0.5) {
     let printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
-    let logPrint = log10Safe(printRaw * p.print.x);
+    let logPrint = log10Safe(printRaw * p.print.x + p.preflash.rgb);
     scanned = curve(PRINTCURVES, logPrint, p.print.y, p.print.z);
   }
   let xyz = throughDyes(scanned, PAPERSPECTRAL, SCANLIGHT) + 1e-10 + tile.glare.rgb;

@@ -12,6 +12,8 @@ export type ReferenceCase = Record<Tap | 'input', number[]> & {
   paper: string | null;
   outputColorSpace: 'sRGB' | 'Display P3';
   exposureEv: number;
+  /** Werte des Expertenmodus, Namen wie in Settings. */
+  expert?: Record<string, number>;
 };
 
 export interface NightCase {
@@ -20,6 +22,7 @@ export interface NightCase {
   paper: string;
   ohneSchutz: boolean;
   boostEv: number;
+  expert?: Record<string, number>;
   /** Abstände vom Mittelpunkt in Pixeln. */
   radii: number[];
   cmy_film: number[][];

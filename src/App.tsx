@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
-import { FILMS, type Film } from './film/films.ts';
+import { FILMS, PAPERS, type Film } from './film/films.ts';
 import type { Highlights } from './film/highlights.ts';
 import { filmRaw } from './film/model.ts';
 import { BOOST_EV, defaultSettings, prepare, type Settings } from './film/setup.ts';
@@ -12,6 +12,7 @@ import type { DecodeResult } from './raw/decoder.worker.ts';
 import type { DecodeTimings, RawInfo } from './raw/types.ts';
 import { ContactSheet } from './ui/ContactSheet.tsx';
 import { Controls } from './ui/Controls.tsx';
+import { Expert } from './ui/Expert.tsx';
 import { FilmPicker } from './ui/FilmPicker.tsx';
 import { UpdateNotice } from './ui/UpdateNotice.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
@@ -26,12 +27,16 @@ const PREVIEW_STRETCH = 1.5;
 /** Mit ?messen in der Adresse stehen auch die Zeiten in den Bildinfos. */
 const measuring = new URLSearchParams(location.search).has('messen');
 
-const MAIN_FILMS = FILMS.filter((film) => film.main);
-
 const stocks = new Map<string, Promise<StockData>>();
 
 /** Das Profil eines Films bei einer Push-Stufe, sofern es ein echtes gibt. */
 const profileOf = (film: Film, pushStops: number) => film.push?.[pushStops] ?? film.film;
+
+/** Das gewählte Papier, beim Dia keines. */
+const paperOf = (film: Film, chosen: Partial<Settings> | undefined) =>
+  film.paper === null ? null : (chosen?.paper ?? film.paper);
+
+const autoBoost = (highlights: Highlights) => (highlights.clipped ? BOOST_EV : 0);
 
 /** Die Tabellen eines Profils, einmal geladen. Nach einem Fehler wird neu versucht. */
 function stockOf(profile: string, paper: string | null): Promise<StockData> {
@@ -83,7 +88,10 @@ function makeLook(
   }
   return {
     setup,
-    boost: { ev: highlights.clipped ? BOOST_EV : 0, maxRaw: maxRaw * setup.exposureFactor },
+    boost: {
+      ev: settings.boostEv ?? autoBoost(highlights),
+      maxRaw: maxRaw * setup.exposureFactor,
+    },
   };
 }
 
@@ -191,6 +199,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const [wantFull, setWantFull] = useState(false);
   const [timings, setTimings] = useState<Timings>({});
   const [exported, setExported] = useState<Export>({ status: 'idle' });
+  const [expertOpen, setExpertOpen] = useState(false);
   const [sheet, setSheet] = useState<{ open: boolean; images: Record<string, ImageData> }>({
     open: false,
     images: {},
@@ -207,13 +216,15 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const film = FILMS.find((f) => f.id === filmId)!;
   const [chosen, setChosen] = useState<Record<string, Partial<Settings>>>({});
   const profile = profileOf(film, chosen[film.id]?.pushStops ?? 0);
-  const [stock, setStock] = useState<{ id: string; profile: string; data: StockData }>();
+  const paper = paperOf(film, chosen[film.id]);
+  const [stock, setStock] = useState<{ id: string; key: string; data: StockData }>();
+  const stockKey = `${profile}|${paper}`;
 
   useEffect(() => {
     let gone = false;
-    stockOf(profile, film.paper).then(
+    stockOf(profile, paper).then(
       (data) => {
-        if (!gone) setStock({ id: film.id, profile, data });
+        if (!gone) setStock({ id: film.id, key: `${profile}|${paper}`, data });
       },
       () => {
         if (!gone) {
@@ -224,11 +235,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     return () => {
       gone = true;
     };
-  }, [film, profile]);
+  }, [film, profile, paper]);
 
-  // Beim Wechsel der Push-Stufe bleiben die Regler stehen, bis das neue Profil da ist.
+  // Beim Wechsel von Push-Stufe oder Papier bleiben die Regler stehen, bis die
+  // neuen Tabellen da sind.
   const data = stock?.id === film.id ? stock.data : undefined;
-  const current = stock?.id === film.id && stock.profile === profile;
+  const current = stock?.id === film.id && stock.key === stockKey;
   const standard = useMemo(() => data && standardOf(film, data), [data, film]);
   const settings = useMemo(
     () => standard && { ...standard, ...chosen[film.id] },
@@ -350,9 +362,12 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     setSheet({ open: true, images: {} });
     try {
       const items = await Promise.all(
-        MAIN_FILMS.map(async (item) => {
+        FILMS.map(async (item) => {
           const values = chosen[item.id];
-          const stockData = await stockOf(profileOf(item, values?.pushStops ?? 0), item.paper);
+          const stockData = await stockOf(
+            profileOf(item, values?.pushStops ?? 0),
+            paperOf(item, values),
+          );
           const itemSettings = { ...standardOf(item, stockData), ...values };
           return {
             id: item.id,
@@ -452,7 +467,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
           type="button"
           className="compact"
           aria-label="Kontaktbogen"
-          title="Dieses Foto auf allen Hauptfilmen"
+          title="Dieses Foto auf allen Filmen"
           disabled={!shown || exported.status === 'working'}
           onClick={() => void openSheet()}
         >
@@ -515,8 +530,23 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
             />
           )}
 
+          {data && settings && standard && highlights && (
+            <Expert
+              film={film}
+              data={data.film}
+              settings={settings}
+              standard={standard}
+              autoBoostEv={autoBoost(highlights)}
+              onChange={change}
+              open={expertOpen}
+              onToggle={setExpertOpen}
+            />
+          )}
+
           <p className="note">
-            {film.paper === null ? 'Direktscan' : `Abzug auf ${film.paperName}`}. Näherung: Das
+            {paper === null
+              ? 'Direktscan'
+              : `Abzug auf ${PAPERS.find((p) => p.id === paper)!.name}`}. Näherung: Das
             Spektrum wird aus RGB rekonstruiert, die Stärke der Kuppler ist geschätzt.
           </p>
 
@@ -533,7 +563,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
 
       <ContactSheet
         open={sheet.open}
-        films={MAIN_FILMS}
+        films={FILMS}
         current={filmId}
         images={sheet.images}
         onChoose={(id) => {
@@ -565,7 +595,7 @@ function Facts({ name, developed, size, timings }: FactsProps) {
     ['Kamera', `${info.make} ${info.model}`],
     ['Größe', `${size.width} × ${size.height}`],
     ['Belichtungsautomatik', `${autoExposureEv > 0 ? '+' : ''}${decimal(autoExposureEv)} EV`],
-    ['Ausgebrannte Lichter', highlights.clipped ? `+${BOOST_EV} EV geschätzt (Näherung)` : 'keine'],
+    ['Ausgebrannte Lichter', highlights.clipped ? 'ja, Helligkeit geschätzt (Näherung)' : 'keine'],
   ];
   if (vignetted) rows.push(['Randaufhellung', 'aus dem DNG']);
   if (skipped.length > 0) rows.push(['Nicht angewandt', skipped.join(', ')]);

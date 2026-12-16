@@ -11,7 +11,7 @@ for (const reftest of reference.cases) {
     await page.goto('/');
     const space = spaceOf(reftest);
     const taps = await page.evaluate(
-      async ({ film, paper, space, exposureEv, input }) => {
+      async ({ film, paper, space, exposureEv, expert, input }) => {
         const load = (path: string) => import(/* @vite-ignore */ path);
         const { loadStock } = await load('/src/film/data.ts');
         const { prepare, NEUTRAL_SETTINGS } = await load('/src/film/setup.ts');
@@ -19,7 +19,7 @@ for (const reftest of reference.cases) {
         const read = async (path: string) => (await fetch(`/data/${path}`)).arrayBuffer();
 
         const data = await loadStock(read, film, paper, space);
-        const setup = prepare(data, space, { ...NEUTRAL_SETTINGS, exposureEv });
+        const setup = prepare(data, space, { ...NEUTRAL_SETTINGS, ...expert, exposureEv });
         const adapter = await navigator.gpu.requestAdapter();
         const device = await adapter!.requestDevice();
         const errors: string[] = [];
@@ -34,6 +34,7 @@ for (const reftest of reference.cases) {
         paper: reftest.paper,
         space,
         exposureEv: reftest.exposureEv,
+        expert: reftest.expert,
         input: reftest.input,
       },
     );

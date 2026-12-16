@@ -111,7 +111,7 @@ def run(name: str, image: np.ndarray, film: str, paper: str | None, *,
         boost_ev: float = 0.0,
         spatial: bool, halation: tuple[str, str] | None = None,
         film_format_mm: float = 35.0, exposure_ev: float = 0.0,
-        output_space: str = OUTPUT_SPACE) -> dict:
+        output_space: str = OUTPUT_SPACE, expert: dict | None = None) -> dict:
     params = init_params(film, paper or "kodak_portra_endura")
     direct = paper is None
     params.io.scan_film = direct
@@ -125,9 +125,19 @@ def run(name: str, image: np.ndarray, film: str, paper: str | None, *,
     params.camera.auto_exposure = False
     params.camera.exposure_compensation_ev = exposure_ev
     params.camera.film_format_mm = film_format_mm
+    # Der Abzug gleicht "Belichtung" nicht aus, wie in der App.
+    params.enlarger.print_exposure_compensation = False
     params.debug.deactivate_stochastic_effects = True
     params.debug.deactivate_spatial_effects = not spatial
     params = digest_params(params)
+
+    # Werte des Expertenmodus, mit denselben Namen wie in der App.
+    expert = expert or {}
+    params.enlarger.print_exposure *= 2.0 ** expert.get("printEv", 0.0)
+    params.enlarger.preflash_exposure = expert.get("preflash", 0.0)
+    params.film_render.dir_couplers.amount *= expert.get("couplers", 1.0)
+    params.film_render.dir_couplers.inhibition_interlayer *= expert.get("saturation", 1.0)
+    params.film_render.halation.halation_spatial_scale *= expert.get("halationSize", 1.0)
 
     pipeline = SimulationPipeline(params)
     target = OUT / name
@@ -171,6 +181,7 @@ def run(name: str, image: np.ndarray, film: str, paper: str | None, *,
         "paper": paper,
         "outputColorSpace": output_space,
         "exposureEv": exposure_ev,
+        "expert": expert,
         **values,
     }
 
@@ -224,6 +235,25 @@ def main() -> None:
     ]:
         cases.append(run(f"farbtafel_{film}_auf_{paper}", color_chart(), film, paper, spatial=False))
 
+    # Sichtbare Belichtung und der Expertenmodus.
+    velvia = ("fujifilm_velvia_100", None)
+    cases += [
+        run("graukeil_portra400_minus2", gray_wedge(), *portra, spatial=False, exposure_ev=-2.0),
+        run("farbtafel_500t_plus1", color_chart(), *tungsten, spatial=False, exposure_ev=1.0),
+        run("graukeil_portra400_druck_plus1", gray_wedge(), *portra, spatial=False,
+            expert={"printEv": 1.0}),
+        run("farbtafel_portra400_vorbelichtet", color_chart(), *portra, spatial=False,
+            expert={"preflash": 0.04}),
+        run("graukeil_portra400_vorbelichtet", gray_wedge(), *portra, spatial=False,
+            expert={"preflash": 0.04, "printEv": -0.5}),
+        run("farbtafel_portra400_kuppler_stark", color_chart(), *portra, spatial=False,
+            expert={"couplers": 1.25, "saturation": 1.25}),
+        run("graukeil_portra400_kuppler_aus", gray_wedge(), *portra, spatial=False,
+            expert={"couplers": 0.0}),
+        run("farbtafel_velvia100_kuppler", color_chart(), *velvia, spatial=False,
+            expert={"couplers": 1.25, "saturation": 1.25}),
+    ]
+
     radii = [0, 2, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64, 96, 160, 320]
     night = []
     for name, stock, options in [
@@ -232,12 +262,15 @@ def main() -> None:
         ("nachtpunkt_500t_ohne_schutz_boost", tungsten,
          {"halation": ("cine", "no"), "boost_ev": 2.0}),
         ("nachtpunkt_portra400", portra, {}),
+        ("nachtpunkt_500t_weit", tungsten,
+         {"halation": ("cine", "no"), "expert": {"halationSize": 2.0}}),
     ]:
         image = night_point()
         values = run(name, image, *stock, spatial=True, film_format_mm=crop_mm, **options)
         entry = {key: values[key] for key in ("name", "film", "paper")}
         entry["ohneSchutz"] = "halation" in options
         entry["boostEv"] = options.get("boost_ev", 0.0)
+        entry["expert"] = options.get("expert", {})
         entry["radii"] = radii
         for tap in ("cmy_film", "rgb_out"):
             full = np.array(values[tap]).reshape(1024, 1024, 3)

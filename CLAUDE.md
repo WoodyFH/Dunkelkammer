@@ -2,7 +2,31 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 4 (Version 1). Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, Paket 1 (Expertenmodus). Version 1 fehlen noch Ausschnitt und Belichtungsmesser (Paket 2). Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+
+Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
+
+## Zusatz
+
+**Architektur, ab sofort verbindlich**
+- **Geometrie vor der Simulation.** Zuschnitt, Drehung und Entzerrung passieren in einer einzigen Umrechnung im linearen Bild, vor der Filmbelichtung. Korn wird nie verzogen. Die Pixelgröße in µm bezieht sich auf das ungeschnittene Bild, ein enger Ausschnitt zeigt also gröberes Korn.
+- **Licht von außerhalb.** Um den Ausschnitt wird ein Rand in Größe des größten Filterradius mitgerechnet.
+- **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
+- **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
+
+**Pakete, je eines nach dem anderen, danach wird gestoppt**
+1. Filmliste, Kontaktbogen, Verkleinern, sichtbare Belichtung, Expertenmodus
+2. Ausschnitt (Zuschneiden frei, Original, 3:2, 4:5, 1:1, 16:9 hoch und quer, gerade drehen ±45° mit Raster und 90°-Schritten, Perspektive per Regler und vier Ecken) mit Rand, dazu Belichtungsmesser (Fläche antippen, „Dunkel“, „Mittel“ oder „Hell“ wählen, iterativ ohne Korn und Halation suchen, höchstens 5 L* daneben). Beides gehört zu Version 1.
+3. Masken (Pinsel mit Größe, Deckkraft, Radierer, radiale Ellipse, Lasso frei und mit Eckpunkten, weiche Kante, umkehren, ausblenden, löschen). Bei Diafilm nur Filmbelichtung.
+4. Schärfen und Fokus, ähnlich Snapseed. Annahme bis zur Klärung: Unschärfe außerhalb einer Fokusfläche vor der Belichtung, dazu Nachschärfen.
+5. Filter vor dem Objektiv (`camera.diffusion_filter`, Warm- und Kaltfilter)
+6. Filmrolle (beliebig viele Fotos, Fortschritt, Abbruch, Fortsetzen, Abweichung je Foto, nie mehr als ein Bild in voller Auflösung im Speicher)
+
+Danach die übrigen Punkte aus dem Auftrag (Teststreifen, Doppelbelichtung, Kornmikroskop, Rezepte, 16-Bit-TIFF, Prüfung eines Schwarz-Weiß-Films).
+
+**Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.
+
+**Fertig, wenn** ein gedrehtes und entzerrtes Foto unverzogenes Korn zeigt, eine Laterne knapp außerhalb des Ausschnitts noch hineinleuchtet, die gemessene Stelle höchstens 5 L* vom Ziel abweicht und Vorschau und Export denselben Ausschnitt zeigen.
 
 ## Zusammenarbeit
 
@@ -42,7 +66,7 @@ src/film/engine.ts         Ablauf je Kachel, Vorlauf, Wiederverwendung von Zwisc
 src/film/gpu.ts            Tabellen auf der Grafikkarte
 src/view/renderer.ts       Vorschau und volle Auflösung, Anzeige mit Zoom
 src/view/exportJpeg.ts     JPEG in Streifen aus der Textur
-src/ui/                    Filmliste, Regler, Kontaktbogen, Versionshinweis
+src/ui/                    Filmliste, Regler, Expertenmodus, Kontaktbogen, Versionshinweis
 src/App.tsx                Zusammenspiel von Dekodieren, Regler, Abzug und Export
 reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
 tests/gpu/                 Shader gegen spektrafilm
@@ -78,7 +102,9 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Vorschau und Korn.** In der verkleinerten Vorschau wird das Korn für die größeren Pixel gezogen. Es ist statistisch richtig, aber nicht Pixel für Pixel dasselbe wie im Export. Ab der vollen Auflösung zeigt jede Zoomstufe das Korn des Exports.
 - **Näherungen**, auch in der App genannt: Spektrum aus RGB, Kupplerstärken geschätzt, Korngröße für alle Filme gleich (spektrafilm hat keine Werte je Film), Halation-Presets, Push/Pull, Lichterschätzung mit +2 EV bei übersteuertem Sensor.
 - **Push/Pull** ist Unterbelichtung plus `density_curve_gamma` (1,17 und 1,25, abgelesen an den Portra-800-Profilen). Bei +2 werden die Schatten flau und das Mittelgrau dunkler. Mit Portra 800 in Phase 4 kommen die echten Push-Profile.
-- **Belichtung** wird im Abzug ausgeglichen, wie in spektrafilm.
+- **Belichtung** bleibt im Abzug sichtbar. Ausgeglichen wird nur die Unterbelichtung beim Push. Die Referenz rechnet deshalb mit `print_exposure_compensation = False`.
+- **Expertenmodus.** Filmformat (lange Kante 8 bis 120 mm), Papier, Druckbelichtung, Vorbelichtung, Kuppler und Sättigung (beide 0 bis 125 %), Halationsradius, Lichterschätzung, Scanschärfe. Die Werte gelten je Film.
+- **Kuppler über 125 %** machen bei einigen Filmen die Kurven vor den Kupplern mehrdeutig (am ersten beim Portra 800 Push 2). Dann weichen wir von spektrafilm ab, deshalb endet der Regler dort.
 - **Glare** ist nur als Mittelwert enthalten, ohne sein Rauschen.
 - **Export** ist ein JPEG (Qualität 0,93) im Anzeigefarbraum, ohne Metadaten.
 - **Diafilm** wird ohne Abzug gescannt, unter dem Betrachtungslicht aus dem Filmprofil, ohne Glare. Push ändert dort nur die Steilheit (Näherung), die Belichtung bleibt.
@@ -87,7 +113,7 @@ tests/gpu/                 Shader gegen spektrafilm
 
 ## Referenzvergleich
 
-Ohne Korn und räumliche Effekte (Ziel ΔE00 Mittel unter 1, Maximum unter 3): 48 Fälle über alle 20 Filme und 8 Papiere, größtes Mittel 0,008, größtes Maximum 0,027.
+Ohne Korn und räumliche Effekte (Ziel ΔE00 Mittel unter 1, Maximum unter 3): 56 Fälle über alle 20 Filme, 8 Papiere und die Werte des Expertenmodus, alle innerhalb des Ziels.
 
 Heller Punkt mit Halation, Streuung und Kupplern, vier Fälle: Dichte höchstens 0,009 Abweichung, ΔE00 höchstens 0,51.
 
@@ -116,8 +142,8 @@ Elf Dateien, gleiche Einstellungen, pixelweise. Die Vorschau ist bitgleich. Die 
 | Vorschau sichtbar | 6 bis 7 s | 4 s |
 | Regler Druckfarbe, Korn | 65 bis 90 ms | |
 | Regler Belichtung, Halation (Ziel unter 100 ms) | 140 bis 180 ms | |
-| Kontaktbogen, acht Filme | 1 s | 1,5 s |
-| Export (Ziel unter 30 s) | 26 bis 34 s | 13 s |
+| Kontaktbogen, 19 Filme | 1,6 s | 1,6 s |
+| Export (Ziel unter 30 s) | 22 bis 34 s | 13 s |
 
 Die Zeiten schwanken mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
 
@@ -127,7 +153,6 @@ Die Zeiten schwanken mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
 - Belichtung und Halation liegen über 100 ms.
 - Die X-Trans-Vorschau ist träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
 - Der Halationshof von „500T ohne Lichtschutz“ ist schmal. Er folgt den Werten von spektrafilm (50 µm).
-- Die Wahl eines anderen Papiers kommt mit dem Expertenmodus in Phase 5. Die Daten dafür liegen schon vor.
 - Lizenz der Daten zur spektralen Rekonstruktion (`data/luts/spectral_upsampling`, von hanatos) ist in spektrafilm nicht eindeutig. Vorläufig wie der Code unter GPL-3.0.
 
 ## Lizenzen

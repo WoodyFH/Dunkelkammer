@@ -28,9 +28,9 @@ describe('Regler', () => {
     expect(gray({ tint: 20 })[1]).toBeLessThan(gray({})[1] - 0.02);
   });
 
-  it('gleicht die Belichtung im Abzug wieder aus', () => {
-    // Zwei Stufen mehr Licht ändern das Mittelgrau kaum.
-    expect(Math.abs(gray({ exposureEv: 2 })[1] - gray({})[1])).toBeLessThan(0.03);
+  it('zeigt die Belichtung im Abzug', () => {
+    expect(gray({ exposureEv: 1 })[1] - gray({})[1]).toBeGreaterThan(0.08);
+    expect(gray({})[1] - gray({ exposureEv: -1 })[1]).toBeGreaterThan(0.08);
   });
 
   // Die Näherung zeichnet nur in den Lichtern steiler. Schatten werden flau.

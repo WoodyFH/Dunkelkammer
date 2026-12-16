@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import type { Film } from '../film/films.ts';
+import { GROUPS, type Film } from '../film/films.ts';
 
 interface Props {
   open: boolean;
@@ -12,7 +12,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** Dasselbe Foto klein auf den Hauptfilmen. Antippen wählt den Film. */
+/** Dasselbe Foto klein auf allen Filmen. Antippen wählt den Film. */
 export function ContactSheet({ open, films, current, images, onChoose, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -30,20 +30,27 @@ export function ContactSheet({ open, films, current, images, onChoose, onClose }
           <X aria-hidden="true" size={20} strokeWidth={1.5} />
         </button>
       </div>
-      <ul>
-        {films.map((film) => (
-          <li key={film.id}>
-            <button
-              type="button"
-              aria-current={film.id === current}
-              onClick={() => onChoose(film.id)}
-            >
-              <Frame image={images[film.id]} />
-              <span>{film.name}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      {GROUPS.map(({ id: group, title }) => (
+        <section key={group} aria-labelledby={`sheet-${group}`}>
+          <h3 id={`sheet-${group}`}>{title}</h3>
+          <ul>
+            {films
+                  .filter((film) => film.group === group)
+                  .map((film) => (
+              <li key={film.id}>
+                <button
+                  type="button"
+                  aria-current={film.id === current}
+                  onClick={() => onChoose(film.id)}
+                >
+                  <Frame image={images[film.id]} />
+                  <span>{film.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </dialog>
   );
 }
