@@ -1,4 +1,7 @@
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
+import { FilmProcessor } from '../film/gpu.ts';
+import type { FilmSetup } from '../film/setup.ts';
+import { vignetteGain, type Vignette } from '../raw/dng.ts';
 import type { LinearImage } from '../raw/types.ts';
 import { origin, type Size, type View } from './viewport.ts';
 
@@ -74,16 +77,29 @@ function requestDevice(): Promise<GPUDevice> {
   return shared;
 }
 
-/** Zeigt ein lineares Rec.2020-Bild mit Zoom. Farbwandlung erst im Shader. */
+/** 'film' ist der Abzug, 'neutral' die RAW-Entwicklung ohne Film. */
+export type Show = 'film' | 'neutral';
+
+export interface Picture {
+  image: LinearImage;
+  vignette: Vignette | null;
+}
+
+interface Layer {
+  texture: GPUTexture;
+  bindGroup: GPUBindGroup;
+  uniforms: GPUBuffer;
+}
+
+/** Hält das lineare Bild und den Abzug als Texturen und zeigt sie mit Zoom. */
 export class Renderer {
-  private texture: GPUTexture | null = null;
-  private bindGroup: GPUBindGroup | null = null;
+  private layers: Record<Show, Layer> | null = null;
+  private film: FilmProcessor | null = null;
   private readonly context: GPUCanvasContext;
   private readonly pipeline: GPURenderPipeline;
   private readonly mipPipeline: GPURenderPipeline;
   private readonly sampler: GPUSampler;
-  private readonly uniforms: GPUBuffer;
-  private readonly uniformData = new Float32Array(20);
+  private readonly toDisplay: Record<Show, number[]>;
 
   private constructor(
     private readonly device: GPUDevice,
@@ -111,18 +127,11 @@ export class Renderer {
       minFilter: 'linear',
       mipmapFilter: 'linear',
     });
-    this.uniforms = device.createBuffer({
-      size: this.uniformData.byteLength,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-
-    // mat3x3f: drei Spalten zu je vier Werten ab Versatz 8 (Floats).
-    const m = FROM_REC2020[space];
-    for (let column = 0; column < 3; column++) {
-      for (let row = 0; row < 3; row++) {
-        this.uniformData[8 + column * 4 + row] = m[row * 3 + column]!;
-      }
-    }
+    // Der Abzug liegt schon im Ausgabefarbraum, nur das Neutrale wird gewandelt.
+    this.toDisplay = {
+      film: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      neutral: [...FROM_REC2020[space]],
+    };
   }
 
   static async create(canvas: HTMLCanvasElement, space: DisplaySpace): Promise<Renderer> {
@@ -133,31 +142,66 @@ export class Renderer {
     return this.device.lost;
   }
 
-  /** Lädt das Bild als Textur mit Mip-Stufen. Die alte Textur wird sofort frei. */
-  async setImage(image: LinearImage): Promise<void> {
-    const { width, height, data } = image;
-    const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
+  /**
+   * Lädt das lineare Bild, rechnet daraus den Abzug und ersetzt die alten
+   * Texturen.
+   */
+  async setImage({ image, vignette }: Picture, setup: FilmSetup): Promise<void> {
+    const { width, height } = image;
     this.device.pushErrorScope('out-of-memory');
     this.device.pushErrorScope('validation');
-    const texture = this.device.createTexture({
+
+    const neutral = this.createTexture(width, height, GPUTextureUsage.COPY_DST);
+    this.upload(neutral, image, vignette);
+    const film = this.createTexture(width, height, GPUTextureUsage.STORAGE_BINDING);
+    if (this.film) this.film.update(setup);
+    else this.film = await FilmProcessor.create(this.device, setup);
+    await this.film.developImage(neutral, film);
+    this.buildMips(neutral);
+    this.buildMips(film);
+
+    const invalid = await this.device.popErrorScope();
+    const full = await this.device.popErrorScope();
+    if (invalid || full) {
+      neutral.destroy();
+      film.destroy();
+      throw new Error(
+        full
+          ? 'Der Grafikspeicher reicht für dieses Bild nicht. Schließ andere Tabs und versuch es noch einmal.'
+          : `Das Bild ließ sich nicht entwickeln (${invalid!.message}).`,
+      );
+    }
+
+    this.releaseLayers();
+    this.layers = { film: this.layer(film), neutral: this.layer(neutral) };
+  }
+
+  private createTexture(width: number, height: number, usage: number): GPUTexture {
+    return this.device.createTexture({
       size: [width, height],
       format: TEXTURE_FORMAT,
-      mipLevelCount: levels,
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_DST |
-        GPUTextureUsage.RENDER_ATTACHMENT,
+      mipLevelCount: Math.floor(Math.log2(Math.max(width, height))) + 1,
+      usage: usage | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
+  }
 
+  /** Schreibt in Streifen, die Randaufhellung wird dabei gleich eingerechnet. */
+  private upload(texture: GPUTexture, image: LinearImage, vignette: Vignette | null) {
+    const { width, height, data } = image;
+    const gain = vignette && vignetteGain(vignette, width, height);
     const strip = new Float16Array(width * Math.min(STRIP, height) * 4);
     for (let top = 0; top < height; top += STRIP) {
       const rows = Math.min(STRIP, height - top);
       let from = top * width * 3;
-      for (let to = 0; to < width * rows * 4; to += 4) {
-        strip[to] = data[from++]! / 65535;
-        strip[to + 1] = data[from++]! / 65535;
-        strip[to + 2] = data[from++]! / 65535;
-        strip[to + 3] = 1;
+      let to = 0;
+      for (let y = top; y < top + rows; y++) {
+        for (let x = 0; x < width; x++) {
+          const scale = gain ? gain(x, y) / 65535 : 1 / 65535;
+          strip[to++] = data[from++]! * scale;
+          strip[to++] = data[from++]! * scale;
+          strip[to++] = data[from++]! * scale;
+          strip[to++] = 1;
+        }
       }
       this.device.queue.writeTexture(
         { texture, origin: [0, top] },
@@ -166,32 +210,34 @@ export class Renderer {
         [width, rows],
       );
     }
-    this.buildMips(texture, levels);
+  }
 
-    const invalid = await this.device.popErrorScope();
-    const full = await this.device.popErrorScope();
-    if (invalid || full) {
-      texture.destroy();
-      throw new Error(
-        full
-          ? 'Der Grafikspeicher reicht für dieses Bild nicht. Schließ andere Tabs und versuch es noch einmal.'
-          : `Das Bild ließ sich nicht anzeigen (${invalid!.message}).`,
-      );
-    }
-
-    this.texture?.destroy();
-    this.texture = texture;
-    this.bindGroup = this.device.createBindGroup({
+  private layer(texture: GPUTexture): Layer {
+    const uniforms = this.device.createBuffer({
+      size: 80,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const bindGroup = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: this.uniforms } },
+        { binding: 0, resource: { buffer: uniforms } },
         { binding: 1, resource: this.sampler },
         { binding: 2, resource: texture.createView() },
       ],
     });
+    return { texture, bindGroup, uniforms };
   }
 
-  private buildMips(texture: GPUTexture, levels: number) {
+  private releaseLayers() {
+    for (const layer of Object.values(this.layers ?? {})) {
+      layer.texture.destroy();
+      layer.uniforms.destroy();
+    }
+    this.layers = null;
+  }
+
+  private buildMips(texture: GPUTexture) {
+    const levels = texture.mipLevelCount;
     const encoder = this.device.createCommandEncoder();
     for (let level = 1; level < levels; level++) {
       const source = texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 });
@@ -225,12 +271,19 @@ export class Renderer {
    * Zeichnet den Ausschnitt. `full` ist die Bildgröße in voller Auflösung, die
    * Textur darf kleiner sein (Vorschau).
    */
-  draw(view: View, full: Size) {
-    if (!this.bindGroup) return;
+  draw(view: View, full: Size, show: Show) {
+    const layer = this.layers?.[show];
+    if (!layer) return;
     const surface = this.context.canvas;
     const corner = origin(view, surface);
-    this.uniformData.set([corner.x, corner.y, full.width, full.height, view.scale]);
-    this.device.queue.writeBuffer(this.uniforms, 0, this.uniformData);
+    // Uniforms: Ecke, Bildgröße, Maßstab, dann die Matrix ab Float 8.
+    const data = new Float32Array(20);
+    data.set([corner.x, corner.y, full.width, full.height, view.scale]);
+    const m = this.toDisplay[show];
+    for (let column = 0; column < 3; column++) {
+      for (let row = 0; row < 3; row++) data[8 + column * 4 + row] = m[row * 3 + column]!;
+    }
+    this.device.queue.writeBuffer(layer.uniforms, 0, data);
 
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
@@ -244,16 +297,15 @@ export class Renderer {
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
+    pass.setBindGroup(0, layer.bindGroup);
     pass.draw(3);
     pass.end();
     this.device.queue.submit([encoder.finish()]);
   }
 
   destroy() {
-    this.texture?.destroy();
-    this.uniforms.destroy();
-    this.texture = null;
-    this.bindGroup = null;
+    this.releaseLayers();
+    this.film?.destroy();
+    this.film = null;
   }
 }

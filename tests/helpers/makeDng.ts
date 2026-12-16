@@ -22,6 +22,7 @@ const SHORT = 3;
 const LONG = 4;
 const RATIONAL = 5;
 const SRATIONAL = 10;
+const UNDEFINED = 7;
 
 interface Tag {
   id: number;
@@ -29,7 +30,7 @@ interface Tag {
   values: number[] | string;
 }
 
-const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8 };
+const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 10: 8 };
 
 /** Vier gleich große Farbfelder: links oben, rechts oben, links unten, rechts unten. */
 export function makeDng(
@@ -38,6 +39,8 @@ export function makeDng(
   patches: [Rgb, Rgb, Rgb, Rgb],
   /** TIFF-Ausrichtung: 1 aufrecht, 3 um 180°, 6 nach rechts, 8 nach links gedreht anzeigen. */
   orientation: 1 | 3 | 6 | 8 = 1,
+  /** Radiale Randaufhellung als OpcodeList3, wie im iPhone-DNG: k0…k4, Mitte x, y. */
+  vignette?: [number, number, number, number, number, number, number],
 ): ArrayBuffer {
   const mosaic = new Uint16Array(width * height);
   for (let y = 0; y < height; y++) {
@@ -74,6 +77,15 @@ export function makeDng(
     { id: 50778, type: SHORT, values: [21] },
   ];
 
+  if (vignette) {
+    // Opcode-Listen sind Big Endian: Anzahl, ID 3, Version 1.3, Flags, Länge, Werte.
+    const list = new DataView(new ArrayBuffer(4 + 16 + 56));
+    [1, 3, 0x01030000, 0, 56].forEach((value, i) => list.setUint32(i * 4, value));
+    vignette.forEach((value, i) => list.setFloat64(20 + i * 8, value));
+    tags.push({ id: 51022, type: UNDEFINED, values: [...new Uint8Array(list.buffer)] });
+    tags.sort((a, b) => a.id - b.id);
+  }
+
   const count = (tag: Tag) =>
     typeof tag.values === 'string' ? tag.values.length + 1 : tag.values.length;
   const ifdSize = 2 + tags.length * 12 + 4;
@@ -92,7 +104,7 @@ export function makeDng(
   view.setUint16(8, tags.length, true);
 
   const write = (offset: number, type: number, value: number) => {
-    if (type === BYTE || type === ASCII) view.setUint8(offset, value);
+    if (type === BYTE || type === ASCII || type === UNDEFINED) view.setUint8(offset, value);
     else if (type === SHORT) view.setUint16(offset, value, true);
     else if (type === LONG) view.setUint32(offset, value, true);
     else {

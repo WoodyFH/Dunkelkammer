@@ -1,0 +1,92 @@
+/**
+ * Die Tabellen aus public/data/, erzeugt von reference/export_data.py aus den
+ * Profilen von spektrafilm (CC BY-SA 4.0, siehe public/data/).
+ */
+import type { DisplaySpace } from '../color/spaces.ts';
+
+type Triple = [number, number, number];
+export type Matrix = [Triple, Triple, Triple];
+/** null steht für eine Wellenlänge ohne Messwert. */
+type Value = number | null;
+
+export interface FilmData {
+  stock: string;
+  name: string;
+  type: 'negative' | 'positive';
+  lutSize: number;
+  /** Lineares Rec.2020 nach XYZ, auf das Referenzlicht des Films adaptiert. */
+  inputToXyz: Matrix;
+  logExposure: [number, number];
+  densityCurves: Value[][];
+  densityCurvesNormalized: Value[][];
+  densityCurvesBeforeCouplers: Value[][];
+  /** Zeile = abgebende Schicht, Spalte = gehemmte Schicht. */
+  couplerMatrix: Matrix;
+  channelDensity: Value[][];
+  baseDensity: Value[];
+  neutralFiltersCmy: Triple;
+}
+
+export interface PaperData {
+  stock: string;
+  name: string;
+  logExposure: [number, number];
+  sensitivity: number[][];
+  densityCurves: Value[][];
+  channelDensity: Value[][];
+  baseDensity: Value[];
+  viewingIlluminant: number[];
+  xyzToOutput: Record<DisplaySpace, Matrix>;
+}
+
+export interface OutputData {
+  rgbToXyz: Matrix;
+  xyzToRgb: Matrix;
+  whiteXyz: Triple;
+  whiteJp: number;
+  /** Kleinste und größte Helligkeit J' der Tabelle und Zahl der Stützstellen. */
+  lightnessGrid: Triple;
+  hueCount: number;
+}
+
+export interface CommonData {
+  cmfs: number[][];
+  enlargerIlluminant: number[];
+  dichroicFilters: number[][];
+  gamut: { knee: Triple; lightness: Triple };
+  adaptingLuminance: number;
+  backgroundLuminance: number;
+  output: Record<DisplaySpace, OutputData>;
+}
+
+export interface StockData {
+  common: CommonData;
+  film: FilmData;
+  paper: PaperData;
+  tcLut: Float32Array;
+  /** Größtes darstellbares Cp je Helligkeit und Farbton. */
+  maxChroma: Float32Array;
+}
+
+export type ReadFile = (path: string) => Promise<ArrayBuffer>;
+
+/** Lädt alles für einen Film und sein Papier. `read` bekommt Pfade unter data/. */
+export async function loadStock(
+  read: ReadFile,
+  film: string,
+  paper: string,
+  space: DisplaySpace,
+): Promise<StockData> {
+  const json = async <T>(path: string): Promise<T> =>
+    JSON.parse(new TextDecoder().decode(await read(path))) as T;
+  const floats = async (path: string) => new Float32Array(await read(path));
+
+  const [common, filmData, paperData, tcLut, maxChroma] = await Promise.all([
+    json<CommonData>('common.json'),
+    json<FilmData>(`film/${film}.json`),
+    json<PaperData>(`paper/${paper}.json`),
+    floats(`film/${film}.tc.f32`),
+    floats(`cmax-${space}.f32`),
+  ]);
+  return { common, film: filmData, paper: paperData, tcLut, maxChroma };
+}

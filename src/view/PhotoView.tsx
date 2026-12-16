@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { DisplaySpace } from '../color/spaces.ts';
-import type { LinearImage } from '../raw/types.ts';
-import { NoWebGpu, Renderer } from './renderer.ts';
+import type { FilmSetup } from '../film/setup.ts';
+import { NoWebGpu, Renderer, type Picture, type Show } from './renderer.ts';
 import { clampView, fitScale, fitView, panBy, zoomAt, type Size, type View } from './viewport.ts';
 
 interface Props {
   /** Nächstes Bild für die Textur. null lässt die bisherige stehen. */
-  image: LinearImage | null;
+  picture: Picture | null;
+  film: FilmSetup;
   /** Bildgröße in voller Auflösung. */
   full: Size;
   space: DisplaySpace;
   label: string;
-  /** Die Textur ist geladen, das lineare Bild darf verworfen werden. */
+  /** Der Abzug ist gerechnet, das lineare Bild darf verworfen werden. */
   onShown: (ms: number) => void;
   onScale: (scale: number) => void;
   onError: (message: string) => void;
@@ -24,7 +25,10 @@ const NO_WEBGPU =
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_PX = 30;
 
-export function PhotoView({ image, full, space, label, onShown, onScale, onError }: Props) {
+export function PhotoView(props: Props) {
+  const { picture, film, full, space, label, onShown, onScale, onError } = props;
+  const show = useRef<Show>('film');
+  const [neutral, setNeutral] = useState(false);
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const renderer = useRef<Renderer | null>(null);
@@ -54,7 +58,9 @@ export function PhotoView({ image, full, space, label, onShown, onScale, onError
       });
       onScale(next.scale);
       cancelAnimationFrame(frame.current);
-      frame.current = requestAnimationFrame(() => renderer.current?.draw(next, size));
+      frame.current = requestAnimationFrame(() =>
+        renderer.current?.draw(next, size, show.current),
+      );
     },
     [width, height, onScale],
   );
@@ -80,17 +86,24 @@ export function PhotoView({ image, full, space, label, onShown, onScale, onError
     };
   }, [space, onError]);
 
+  /** Solange gehalten, ist die neutrale RAW-Entwicklung zu sehen. */
+  const compare = (on: boolean) => {
+    show.current = on ? 'neutral' : 'film';
+    setNeutral(on);
+    if (view.current) renderer.current?.draw(view.current, { width, height }, show.current);
+  };
+
   useEffect(() => {
-    if (!ready || !image) return;
+    if (!ready || !picture) return;
     const start = performance.now();
-    renderer.current!.setImage(image).then(
+    renderer.current!.setImage(picture, film).then(
       () => {
         apply(view.current ?? fitView({ width, height }, surface()));
         onShown(performance.now() - start);
       },
       (error: Error) => onError(error.message),
     );
-  }, [ready, image, width, height, apply, onShown, onError]);
+  }, [ready, picture, film, width, height, apply, onShown, onError]);
 
   // Die Zeichenfläche folgt der Größe in Gerätepixeln.
   useEffect(() => {
@@ -243,6 +256,23 @@ export function PhotoView({ image, full, space, label, onShown, onScale, onError
           100 %
         </button>
         <span className="percent">{zoom.percent} %</span>
+        <button
+          type="button"
+          className="compare"
+          aria-pressed={neutral}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            compare(true);
+          }}
+          onPointerUp={() => compare(false)}
+          onPointerCancel={() => compare(false)}
+          onKeyDown={(event) => (event.key === ' ' || event.key === 'Enter') && compare(true)}
+          onKeyUp={() => compare(false)}
+          onBlur={() => compare(false)}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          Neutral halten
+        </button>
       </div>
     </>
   );

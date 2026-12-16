@@ -1,0 +1,18 @@
+Änderungen an den Profilen von spektrafilm
+
+Original: spektrafilm von Andrea Volpato
+https://github.com/andreavolpato/spektrafilm (Version 0.3.4, Commit 3bb2c2d)
+Lizenz der Profile: CC BY-SA 4.0, siehe SPEKTRAFILM_LICENSE.txt
+
+Geändert von: Projekt Dunkelkammer, https://github.com/WoodyFH/Dunkelkammer
+
+2026-12-16
+- Die Profile sind nicht unverändert übernommen. reference/export_data.py
+  rechnet sie mit spektrafilms Funktionen in die Tabellen dieses Ordners um.
+- film/*.tc.f32: Tabelle der spektralen Rekonstruktion je Film, verrechnet mit
+  den Empfindlichkeiten des Films.
+- film/*.json: Dichtekurven (auch auf Minimum 0 bezogen und vor den
+  DIR-Kupplern), Kupplermatrix, spektrale Dichten, neutrale Filterwerte.
+- paper/*.json: Papierkurven aus dem angepassten Kurvenmodell, Empfindlichkeit
+  als lineare Werte.
+- Messwerte selbst wurden nicht verändert.

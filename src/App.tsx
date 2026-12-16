@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { DisplaySpace } from './color/spaces.ts';
+import { loadStock, type StockData } from './film/data.ts';
+import { NEUTRAL_SETTINGS, prepare } from './film/setup.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
 import type { DecodeResult } from './raw/decoder.worker.ts';
-import type { DecodeTimings, LinearImage, RawInfo } from './raw/types.ts';
+import type { DecodeTimings, RawInfo } from './raw/types.ts';
 import { PhotoView } from './view/PhotoView.tsx';
+import type { Picture } from './view/renderer.ts';
 import { Thumbnail } from './view/Thumbnail.tsx';
 
 const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
@@ -12,6 +15,29 @@ const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'di
 const FULL_FROM = 0.5;
 
 type Level = 'preview' | 'full';
+
+const FILM = 'kodak_portra_400';
+const PAPER = 'kodak_portra_endura';
+
+let stockRequest: Promise<StockData> | undefined;
+
+/** Die Tabellen des Films, einmal geladen. Nach einem Fehler wird neu versucht. */
+function stock(): Promise<StockData> {
+  stockRequest ??= loadStock(
+    async (path) => {
+      const response = await fetch(`${import.meta.env.BASE_URL}data/${path}`);
+      if (!response.ok) throw new Error(path);
+      return response.arrayBuffer();
+    },
+    FILM,
+    PAPER,
+    space,
+  ).catch((error) => {
+    stockRequest = undefined;
+    throw error;
+  });
+  return stockRequest;
+}
 
 export function App() {
   const [file, setFile] = useState<{ file: File; id: number } | null>(null);
@@ -65,8 +91,12 @@ export function App() {
 interface Developed {
   info: RawInfo;
   level: Level;
-  /** Nur bis die Textur geladen ist, dann null. */
-  image: LinearImage | null;
+  /** Nur bis der Abzug gerechnet ist, dann null. */
+  picture: Picture | null;
+  /** Aus der Vorschau, damit sich die Helligkeit beim Nachladen nicht ändert. */
+  autoExposureEv: number;
+  vignetted: boolean;
+  skipped: string[];
 }
 
 /** Eine Datei: Vorschaubild, Vorschau und bei Bedarf die volle Auflösung. */
@@ -83,12 +113,28 @@ function Developer({ file }: { file: File }) {
   );
 
   const level: Level = wantFull ? 'full' : 'preview';
+
+  const [data, setData] = useState<StockData>();
+  useEffect(() => {
+    stock().then(setData, () =>
+      setError('Die Filmdaten ließen sich nicht laden. Prüf die Verbindung und lade die Seite neu.'),
+    );
+  }, []);
+
+  const autoEv = developed?.autoExposureEv;
+  const film = useMemo(
+    () =>
+      data && autoEv !== undefined
+        ? prepare(data, space, { ...NEUTRAL_SETTINGS, autoExposureEv: autoEv })
+        : undefined,
+    [data, autoEv],
+  );
+
   useEffect(() => {
     const abort = new AbortController();
     const start = performance.now();
     const name = level === 'full' ? 'Volle Auflösung wird entwickelt' : 'Farben werden berechnet';
     setStep(level === 'full' ? name : 'Datei wird gelesen');
-    setError(undefined);
 
     decodeInWorker({ file, quality: level }, abort.signal, {
       onThumbnail: (jpeg, flip) => setThumbnail({ jpeg, flip }),
@@ -101,8 +147,15 @@ function Developer({ file }: { file: File }) {
           totalMs: performance.now() - start,
           start,
         };
-        setStep('Bild wird angezeigt');
-        setDeveloped({ info: result.info, level, image: result.image });
+        setStep('Negativ und Abzug werden belichtet');
+        setDeveloped((before) => ({
+          info: result.info,
+          level,
+          picture: { image: result.image, vignette: result.vignette },
+          autoExposureEv: before?.autoExposureEv ?? result.autoExposureEv,
+          vignetted: result.vignette !== null,
+          skipped: result.skipped,
+        }));
       },
       (reason: Error) => {
         if (!abort.signal.aborted) setError(reason.message);
@@ -121,7 +174,7 @@ function Developer({ file }: { file: File }) {
     }));
     setShown(done.level);
     setStep('');
-    setDeveloped((current) => current && { ...current, image: null });
+    setDeveloped((current) => current && { ...current, picture: null });
   }, []);
 
   const onScale = useCallback((scale: number) => {
@@ -150,14 +203,15 @@ function Developer({ file }: { file: File }) {
         {!shown && !error && thumbnail && (
           <Thumbnail {...thumbnail} label={`Vorschaubild von ${file.name}`} />
         )}
-        {developed && size && (
+        {developed && size && film && (
           // Bis zum ersten Zeichnen unsichtbar, damit das Vorschaubild stehen bleibt.
           <div className="viewer" data-hidden={!shown}>
             <PhotoView
-              image={developed.image}
+              picture={developed.picture}
+              film={film}
               full={size}
               space={space}
-              label={`Neutrale Ansicht von ${file.name}`}
+              label={`${file.name} auf Portra 400`}
               onShown={onShown}
               onScale={onScale}
               onError={setError}
@@ -172,7 +226,25 @@ function Developer({ file }: { file: File }) {
       </section>
 
       <aside>
-        {info && <Facts name={file.name} info={info} timings={timings} />}
+        {data && (
+          <div className="film">
+            <p>
+              <strong>Portra 400</strong> auf Portra Endura
+            </p>
+            <p className="note">
+              Näherung: Das Spektrum wird aus RGB rekonstruiert, die Stärke der Kuppler ist geschätzt.
+              Korn und Halation folgen.
+            </p>
+            <p className="note">
+              Filmdaten aus{' '}
+              <a href="https://github.com/andreavolpato/spektrafilm">spektrafilm</a> von Andrea
+              Volpato,{' '}
+              <a href={`${import.meta.env.BASE_URL}data/SPEKTRAFILM_LICENSE.txt`}>CC BY-SA 4.0</a>,
+              für die App umgerechnet.
+            </p>
+          </div>
+        )}
+        {developed && <Facts name={file.name} developed={developed} timings={timings} />}
       </aside>
     </main>
   );
@@ -194,11 +266,14 @@ const seconds = (ms: number) =>
 
 interface FactsProps {
   name: string;
-  info: RawInfo;
+  developed: Developed;
   timings: Partial<Record<Level, LevelTimings>>;
 }
 
-function Facts({ name, info, timings }: FactsProps) {
+const decimal = (value: number) => value.toFixed(2).replace('.', ',');
+
+function Facts({ name, developed, timings }: FactsProps) {
+  const { info, autoExposureEv, vignetted, skipped } = developed;
   const rows: [string, string][] = [
     ['Datei', name],
     ['Kamera', `${info.make} ${info.model}`],
@@ -208,8 +283,11 @@ function Facts({ name, info, timings }: FactsProps) {
     ['Schwarzwert', info.blackLevels.join(', ')],
     ['Sättigung', String(info.whiteLevel)],
     ['Sensormuster', CFA_NAMES[info.cfa]],
-    ['Weißabgleich', info.whiteBalance.map((v) => v.toFixed(2).replace('.', ',')).join(' / ')],
+    ['Weißabgleich', info.whiteBalance.map(decimal).join(' / ')],
+    ['Belichtungsautomatik', `${autoExposureEv > 0 ? '+' : ''}${decimal(autoExposureEv)} EV`],
   ];
+  if (vignetted) rows.push(['Randaufhellung', 'aus dem DNG']);
+  if (skipped.length > 0) rows.push(['Nicht angewandt', skipped.join(', ')]);
   const { preview, full } = timings;
   if (preview) {
     rows.push(['Vorschau nach', seconds(preview.totalMs)]);
@@ -217,7 +295,7 @@ function Facts({ name, info, timings }: FactsProps) {
   if (full) {
     rows.push(['Volle Auflösung nach', seconds(full.totalMs)]);
     rows.push(['davon Demosaicing', seconds(full.demosaicMs)]);
-    rows.push(['davon Grafikspeicher', seconds(full.uploadMs)]);
+    rows.push(['davon Film und Grafik', seconds(full.uploadMs)]);
   }
   const wasm = (full ?? preview)?.wasmBytes;
   if (wasm) rows.push(['WASM-Speicher', `${Math.round(wasm / 2 ** 20)} MiB`]);

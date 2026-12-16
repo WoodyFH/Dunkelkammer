@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 1 (neutrale Entwicklung). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 2 (ein Film). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 ## Zusammenarbeit
 
@@ -19,8 +19,9 @@ Stand: Phase 1 (neutrale Entwicklung). Nach jeder Phase wird gestoppt und auf da
 | `npm run lan` | Build bauen und per HTTPS im WLAN ausliefern (Test am iPhone, selbst signiertes Zertifikat) |
 | `npm run build` | Typprüfung und Build |
 | `npm test` | Vitest, dekodiert auch die Dateien in `testdata/` |
-| `npm run test:e2e` | Playwright im installierten Chrome, mit Screenshots und Zeiten |
-| `.\reference\run.ps1` | Referenzwerte mit spektrafilm nach `reference/out/` rechnen |
+| `npm run test:e2e` | Playwright im installierten Chrome. Projekt `app` prüft die gebaute App, `gpu` den Shader gegen spektrafilm |
+| `.\reference\run.ps1` | Referenzwerte nach `reference/out/` und `tests/fixtures/reference.json` rechnen |
+| `uv run --project reference python reference/export_data.py` | Tabellen für die App nach `public/data/` exportieren |
 | `node reference/dump_ours.mjs full`, dann `compare_rawpy.py` | Dekodierung pixelweise mit rawpy vergleichen (`preview`, `full`, `fine`) |
 
 `testdata/` enthält private Fotos und steht in `.gitignore`. Tests, die sie brauchen, werden ohne den Ordner übersprungen. Screenshots in `test-results/` zeigen diese Fotos und kommen ebenfalls nie ins Repo.
@@ -32,6 +33,14 @@ src/raw/decode.ts          LibRaw neutral: linear, Rec.2020, 16 Bit (läuft auch
 src/raw/decoder.worker.ts  Web Worker um decode.ts
 src/raw/decodeInWorker.ts  Ein Worker pro Lauf, danach beendet
 src/raw/sniff.ts           Erkennt JPEG, PNG und HEIC mit Fehlermeldung
+src/raw/dng.ts             DNG-Opcodes, Randaufhellung
+src/film/data.ts           Lädt die Tabellen aus public/data/
+src/film/setup.ts          Vergrößererlicht, Abzugsbelichtung, alles was an Reglern hängt
+src/film/model.ts          Filmmodell Pixel für Pixel in TypeScript (Konstanten und Tests)
+src/film/shader.ts         Dasselbe in WGSL
+src/film/gpu.ts            Rechnet das Bild in Kacheln zu 512 Pixeln
+src/film/cam16.ts          CAM16-UCS für die Farbraumkompression der Ausgabe
+src/film/autoExposure.ts   Mittenbetonte Belichtungsautomatik
 src/color/spaces.ts        Rec.2020 nach P3 oder sRGB, sRGB-Kennlinie
 src/view/renderer.ts       WebGPU: Textur mit Mip-Stufen, Farbwandlung im Shader
 src/view/viewport.ts       Zoom und Verschieben als reine Rechnung
@@ -42,7 +51,7 @@ reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
 tests/helpers/makeDng.ts   Erzeugt ein Bayer-DNG mit bekannten Farben und Ausrichtung
 ```
 
-**Ablauf je Datei.** Eingebettetes JPEG, dann Vorschau, ab 50 % Zoom die volle Auflösung. Das lineare Bild geht als `rgba16float` auf die Grafikkarte und wird danach verworfen.
+**Ablauf je Datei.** Eingebettetes JPEG, dann Vorschau, ab 50 % Zoom die volle Auflösung. Das lineare Bild geht als `rgba16float` auf die Grafikkarte, mit eingerechneter Randaufhellung. Daraus rechnet der Shader den Abzug in eine zweite Textur. Beide bleiben für den Vergleich im Grafikspeicher.
 
 ## Entscheidungen
 
@@ -60,25 +69,50 @@ tests/helpers/makeDng.ts   Erzeugt ein Bayer-DNG mit bekannten Farben und Ausric
 - **Playwright** nutzt das installierte Chrome und lädt keinen eigenen Browser.
 - **Referenz** ohne die GUI-Pakete von spektrafilm, per `override-dependencies`. Eingabe ist lineares Rec.2020, Ausgabe sRGB, Belichtungsautomatik aus. Korn und Glare sind aus, räumliche Effekte nur beim Nachtpunkt an.
 
+## Filmmodell
+
+- **Aufteilung.** Was nur am Film oder Papier hängt, rechnet `reference/export_data.py` mit spektrafilm selbst (vor allem die Tabelle der Spektralrekonstruktion, 192 × 192 je Film). Was an Reglern hängt, rechnet `setup.ts`. Pro Pixel rechnet `shader.ts`.
+- **Papierkurven** kommen aus dem angepassten Kurvenmodell (`density_curves_model`), nicht aus den gespeicherten `density_curves`.
+- **Belichtungsautomatik** wirkt nur auf den Film. Der Abzug kompensiert sie nicht, die Belichtungskorrektur des Reglers dagegen schon. Der Wert kommt aus der Vorschau und gilt auch für die volle Auflösung.
+- **Reihenfolge der Schritte** wie in spektrafilm, mit dessen Voreinstellungen samt CAM16-UCS-Kompression.
+- **Noch nicht drin** (Phase 3): Korn, Halation und Streuung, die räumliche Diffusion der Kuppler, Glare und die Schärfung des Scans.
+- **Näherungen**, auch in der App genannt: Spektrum aus RGB rekonstruiert, Kupplerstärken von spektrafilm geschätzt („eyeballed“).
+
+## Referenzvergleich
+
+Shader gegen spektrafilm, ohne räumliche und zufällige Effekte, Ziel war ein mittleres ΔE00 unter 1 und ein Maximum unter 3.
+
+| Fall | Mittel | Maximum |
+|---|---|---|
+| Graukeil, 29 Stufen | 0,0019 | 0,0033 |
+| Farbtafel | 0,0017 | 0,0032 |
+| Farbwürfel, 729 Werte | 0,0013 | 0,0032 |
+| Farbtafel mit +1 EV | 0,0016 | 0,0029 |
+| Farbwürfel in Display P3 | 0,0001 | 0,0003 |
+
+## Randaufhellung
+
+iPhone-DNGs tragen `FixVignetteRadial` in `OpcodeList3`, in den Ecken ein Faktor 3,8. LibRaw wendet das nicht an, `dng.ts` tut es. Von Adobe umgewandelte X-T1-DNGs tragen nur `WarpRectilinear` (Verzeichnung), das nicht angewandt und in der App genannt wird.
+
 ## Vergleich mit rawpy (0.26.1)
 
-Acht Dateien, gleiche Einstellungen, pixelweise. Die Vorschau ist bitgleich. Die volle Auflösung stimmt mit rawpy auf einem Thread bis auf einzelne Pixel überein (mittleres ΔE00 0,0000, Maximum 0,66). Mit mehreren Threads ist rawpy selbst nicht wiederholbar (rund 0,1 % der Werte). Beide nutzen LibRaw, der Vergleich prüft also unseren Build und unsere Einstellungen, nicht LibRaws Verfahren.
+Elf Dateien, gleiche Einstellungen, pixelweise. Die Vorschau ist bitgleich. Die volle Auflösung stimmt mit rawpy auf einem Thread bis auf einzelne Pixel überein (mittleres ΔE00 0,0000, Maximum 0,66). Mit mehreren Threads ist rawpy selbst nicht wiederholbar (rund 0,1 % der Werte). Beide nutzen LibRaw, der Vergleich prüft also unseren Build und unsere Einstellungen, nicht LibRaws Verfahren.
 
 ## Gemessen (einfacher Windows-Laptop mit integrierter Grafik, Chrome, X-T1-RAF)
 
 | Schritt | Zeit |
 |---|---|
-| Vorschau sichtbar | 4 bis 5 s |
-| Volle Auflösung, ein Durchgang | 17 bis 20 s |
-| davon Grafikspeicher füllen | unter 1 s |
+| Vorschau sichtbar, mit Film | 4 bis 6 s |
+| Volle Auflösung, mit Film | 14 bis 20 s |
+| davon Film und Grafik für 16 MP | rund 1 s |
 
-WASM-Speicher 284 MiB. Die Zeiten schwanken stark mit dem Zustand des Geräts, dieselbe Messung lag früher am Tag rund 30 % niedriger. Am iPhone noch nicht gemessen.
+WASM-Speicher 284 MiB, dazu bei 16 MP rund 350 MB Grafikspeicher für zwei Texturen. Die Zeiten schwanken stark mit dem Zustand des Geräts. Am iPhone noch nicht gemessen.
 
 ## Offen
 
-- Eine echte Bayer-DNG vom iPhone 12 fehlt. Der Bayer-Weg ist nur mit dem selbst erzeugten DNG geprüft. Ob das iPhone-DNG eine GainMap gegen Randabdunklung mitbringt, die LibRaw übergeht, ist ungeprüft.
 - Das Demosaicing braucht den größten Teil des Export-Ziels von 30 s. Möglichkeiten sind ein eigener LibRaw-Build oder ein Demosaicing auf der Grafikkarte.
-- Die X-Trans-Vorschau ist mit 4 bis 5 s träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
+- Die X-Trans-Vorschau ist mit 4 bis 6 s träge. Ein eigenes 3×3-Zusammenfassen der Sensorwerte wäre schneller.
+- Für die Regler in Phase 3 muss die Vorschau verkleinert gerechnet werden.
 - Lizenz der Daten zur spektralen Rekonstruktion (`data/luts/spectral_upsampling`, von hanatos) ist in spektrafilm nicht eindeutig. Vorläufig wie der Code unter GPL-3.0.
 
 ## Lizenzen

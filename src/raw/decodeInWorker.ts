@@ -28,7 +28,8 @@ export function decodeInWorker(
       else if (data.type === 'error') fail(new Error(data.message));
       else {
         worker.terminate();
-        resolve({ info: data.info, image: data.image, timings: data.timings });
+        const { type: _, ...result } = data;
+        resolve(result);
       }
     };
     worker.onerror = (event) =>

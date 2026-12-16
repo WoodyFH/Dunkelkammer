@@ -1,4 +1,6 @@
+import { autoExposureEv } from '../film/autoExposure.ts';
 import { decodeRaw } from './decode.ts';
+import { readCorrections, rotateVignette, type Vignette } from './dng.ts';
 import { rejectNonRaw } from './sniff.ts';
 import type { DecodeQuality, DecodeTimings, LinearImage, RawInfo } from './types.ts';
 
@@ -11,6 +13,11 @@ export interface DecodeResult {
   info: RawInfo;
   image: LinearImage;
   timings: DecodeTimings;
+  /** Randaufhellung aus dem DNG, schon wie das Bild gedreht. */
+  vignette: Vignette | null;
+  /** Vorgeschriebene Korrekturen der Datei, die nicht angewandt werden. */
+  skipped: string[];
+  autoExposureEv: number;
 }
 
 export type DecodeMessage =
@@ -33,7 +40,19 @@ self.onmessage = async (event: MessageEvent<DecodeRequest>) => {
       onThumbnail: (jpeg, flip) => send({ type: 'thumbnail', jpeg, flip }, [jpeg.buffer]),
       onDemosaic: () => send({ type: 'demosaic' }),
     });
-    send({ type: 'done', ...result }, [result.image.data.buffer]);
+    const corrections = readCorrections(bytes);
+    const vignette =
+      corrections.vignette && rotateVignette(corrections.vignette, result.info.flip);
+    send(
+      {
+        type: 'done',
+        ...result,
+        vignette,
+        skipped: corrections.skipped,
+        autoExposureEv: autoExposureEv(result.image, vignette),
+      },
+      [result.image.data.buffer],
+    );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     send({
