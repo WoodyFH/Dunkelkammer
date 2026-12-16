@@ -22,11 +22,12 @@ import {
   type Show,
   type Stage,
 } from './renderer.ts';
+import { easeOut, reduced } from './motion.ts';
 import { clampView, fitScale, fitView, origin, panBy, zoomAt, type Size, type View } from './viewport.ts';
 
 export interface PhotoControls {
   /** JPEG in voller Auflösung, erst wenn diese gerechnet ist. */
-  exportJpeg: () => Promise<Blob>;
+  exportJpeg: (onProgress?: (done: number) => void) => Promise<Blob>;
   contactSheet: (request: SheetRequest) => Promise<void>;
   closeContactSheet: () => void;
   /** Mittelwert um einen Punkt des ungeschnittenen Bilds. */
@@ -60,6 +61,7 @@ interface Props {
   onRendered: (stage: Stage, ms: number, look: Look) => void;
   onScale: (scale: number) => void;
   onError: (message: string) => void;
+  onProgress: (done: number) => void;
 }
 
 const NO_WEBGPU =
@@ -99,7 +101,8 @@ export function PhotoView(props: Props) {
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const { frame: size, framing } = latest.current;
-      if (view.current) renderer.current?.draw(view.current, size, show.current, framing);
+      // Während einer Überblendung wird weitergezeichnet.
+      if (view.current && renderer.current?.draw(view.current, size, show.current, framing)) redraw();
     });
   }, []);
 
@@ -148,6 +151,9 @@ export function PhotoView(props: Props) {
       onError: (message) => {
         if (!gone) latest.current.onError(message);
       },
+      onProgress: (done) => {
+        if (!gone) latest.current.onProgress(done);
+      },
     }).then(
       (created) => {
         if (gone) return created.destroy();
@@ -172,9 +178,9 @@ export function PhotoView(props: Props) {
   useImperativeHandle(
     controls,
     () => ({
-      exportJpeg: () => {
+      exportJpeg: (onProgress) => {
         if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
-        return renderer.current.exportJpeg();
+        return renderer.current.exportJpeg(onProgress);
       },
       contactSheet: (request) => {
         if (!renderer.current) return Promise.reject(new Error('Noch nicht bereit.'));
@@ -235,6 +241,60 @@ export function PhotoView(props: Props) {
     redraw();
   };
 
+  const motion = useRef(0);
+  /** Beim Ziehen die Lage ohne Grenzen, für den weichen Rand, und die Spur. */
+  const drag = useRef<{ raw: View; trail: { x: number; y: number; time: number }[] } | null>(null);
+  const stop = useCallback(() => cancelAnimationFrame(motion.current), []);
+  useEffect(() => stop, [stop]);
+
+  /** Fährt zu einem neuen Ausschnitt. Der Punkt unter dem Finger bleibt liegen. */
+  const glide = (to: View) => {
+    stop();
+    const from = view.current;
+    if (!from || reduced()) return apply(to);
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = easeOut(Math.min(1, Math.max(0, (now - start) / 250)));
+      const scale = from.scale * (to.scale / from.scale) ** t;
+      const span = 1 / from.scale - 1 / to.scale;
+      const k = Math.abs(span) > 1e-9 ? (1 / from.scale - 1 / scale) / span : t;
+      if (t >= 1) return apply(to);
+      apply({
+        scale,
+        centerX: from.centerX + (to.centerX - from.centerX) * k,
+        centerY: from.centerY + (to.centerY - from.centerY) * k,
+      });
+      motion.current = requestAnimationFrame(step);
+    };
+    motion.current = requestAnimationFrame(step);
+  };
+
+  /** Nach dem Loslassen weiterlaufen und am Rand zurückfedern. */
+  const coast = (vx: number, vy: number) => {
+    stop();
+    let last = performance.now();
+    const step = (now: number) => {
+      const current = view.current!;
+      const dt = Math.max(0, Math.min(32, now - last));
+      last = now;
+      const limit = clampView(current, { width, height }, surface());
+      const axis = (at: number, bound: number, speed: number): [number, number] =>
+        Math.abs(bound - at) > 0.5 / current.scale
+          ? [at + (bound - at) * (1 - Math.exp(-dt / 90)), speed * Math.exp(-dt / 40)]
+          : [at + speed * dt, speed * Math.exp(-dt / 300)];
+      const [centerX, nextX] = axis(current.centerX, limit.centerX, vx);
+      const [centerY, nextY] = axis(current.centerY, limit.centerY, vy);
+      vx = nextX;
+      vy = nextY;
+      const still =
+        Math.hypot(vx, vy) * current.scale < 0.02 &&
+        Math.hypot(limit.centerX - centerX, limit.centerY - centerY) * current.scale < 0.6;
+      apply(still ? limit : { ...current, centerX, centerY });
+      if (!still) motion.current = requestAnimationFrame(step);
+    };
+    motion.current = requestAnimationFrame(step);
+  };
+
   /** Position eines Zeigers in Gerätepixeln der Zeichenfläche. */
   const local = (clientX: number, clientY: number) => {
     const element = canvas.current!;
@@ -247,13 +307,18 @@ export function PhotoView(props: Props) {
 
   const zoomTo = useCallback(
     (scale: number, x = surface().width / 2, y = surface().height / 2) => {
+      stop();
       if (view.current) apply(zoomAt(view.current, scale, x, y, { width, height }, surface()));
     },
-    [width, height, apply],
+    [width, height, apply, stop],
   );
+  /** Wie zoomTo, aber sichtbar gefahren. */
+  const glideTo = (scale: number, x = surface().width / 2, y = surface().height / 2) => {
+    if (view.current) glide(zoomAt(view.current, scale, x, y, { width, height }, surface()));
+  };
 
   const toggle = (x: number, y: number) =>
-    zoomTo(fitted.current ? 1 : fitScale({ width, height }, surface()), x, y);
+    glideTo(fitted.current ? 1 : fitScale({ width, height }, surface()), x, y);
 
   // Mausrad und Trackpad. Nicht passiv, damit die Seite nicht mitscrollt.
   useEffect(() => {
@@ -273,6 +338,8 @@ export function PhotoView(props: Props) {
 
   const down = (event: PointerEvent) => {
     if (props.fixed) return;
+    stop();
+    drag.current = view.current ? { raw: view.current, trail: [] } : null;
     event.currentTarget.setPointerCapture(event.pointerId);
     pointers.current.set(event.pointerId, local(event.clientX, event.clientY));
     tap.current.moved = pointers.current.size > 1 ? Infinity : 0;
@@ -288,9 +355,29 @@ export function PhotoView(props: Props) {
     const size = { width, height };
 
     if (others.length === 0) {
-      apply(panBy(view.current, now.x - before.x, now.y - before.y, size, surface()));
+      const held = drag.current;
+      if (fitted.current || !held || reduced()) {
+        apply(panBy(view.current, now.x - before.x, now.y - before.y, size, surface()));
+        return;
+      }
+      // Über den Rand hinaus folgt das Bild nur noch zu einem Teil.
+      held.raw = {
+        scale: view.current.scale,
+        centerX: held.raw.centerX - (now.x - before.x) / view.current.scale,
+        centerY: held.raw.centerY - (now.y - before.y) / view.current.scale,
+      };
+      held.trail.push({ x: now.x, y: now.y, time: event.timeStamp });
+      if (held.trail.length > 6) held.trail.shift();
+      const limit = clampView(held.raw, size, surface());
+      apply({
+        scale: limit.scale,
+        centerX: limit.centerX + (held.raw.centerX - limit.centerX) * 0.35,
+        centerY: limit.centerY + (held.raw.centerY - limit.centerY) * 0.35,
+      });
       return;
     }
+    // Zwei Finger: kein Nachlauf.
+    drag.current = null;
     // Zwei Finger: Abstand bestimmt den Maßstab, die Mitte verschiebt.
     const other = others[0]![1];
     const span = (p: { x: number; y: number }) => Math.hypot(p.x - other.x, p.y - other.y);
@@ -307,7 +394,25 @@ export function PhotoView(props: Props) {
   };
 
   const up = (event: PointerEvent) => {
-    if (!pointers.current.delete(event.pointerId) || event.type !== 'pointerup') return;
+    if (!pointers.current.delete(event.pointerId)) return;
+    const held = drag.current;
+    if (pointers.current.size === 0 && held && !fitted.current && view.current) {
+      drag.current = null;
+      const first = held.trail[0];
+      const end = held.trail.at(-1);
+      if (first && end) {
+        // Schwung nur, wenn der Finger bis zuletzt in Bewegung war.
+        const moving = end.time > first.time && event.timeStamp - end.time < 60;
+        let vx = moving ? (first.x - end.x) / (end.time - first.time) : 0;
+        let vy = moving ? (first.y - end.y) / (end.time - first.time) : 0;
+        // Höchstens 4 Gerätepixel je Millisekunde, auch wenn zwei Ereignisse dicht kommen.
+        const limit = Math.min(1, 4 / Math.max(1e-9, Math.hypot(vx, vy)));
+        vx *= limit / view.current.scale;
+        vy *= limit / view.current.scale;
+        coast(vx, vy);
+      }
+    }
+    if (event.type !== 'pointerup') return;
     if (tap.current.moved > 8 * devicePixelRatio) return;
     const pick = latest.current.onPick;
     if (pick && view.current) {
@@ -380,12 +485,12 @@ export function PhotoView(props: Props) {
         <button
           type="button"
           aria-pressed={zoom.fitted}
-          onClick={() => apply(fitView({ width, height }, surface()))}
+          onClick={() => glide(fitView({ width, height }, surface()))}
         >
           <Minimize2 aria-hidden="true" size={16} strokeWidth={1.5} />
           Einpassen
         </button>
-        <button type="button" aria-pressed={zoom.full} onClick={() => zoomTo(1)}>
+        <button type="button" aria-pressed={zoom.full} onClick={() => glideTo(1)}>
           <Maximize aria-hidden="true" size={16} strokeWidth={1.5} />
           100 %
         </button>

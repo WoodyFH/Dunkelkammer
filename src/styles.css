@@ -1097,17 +1097,33 @@ nav {
   margin-right: auto;
 }
 
+nav {
+  position: relative;
+}
+
 nav button {
   padding: 4px 8px;
   border: 0;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
   color: var(--text-muted);
+  transition: color 200ms ease-out;
 }
 
 nav button[aria-pressed='true'] {
-  border-bottom-color: var(--accent);
   color: var(--text);
+}
+
+/* Ein Strich von 1 px Breite, auf die Breite des Reiters gestreckt. */
+nav .indicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 250ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  pointer-events: none;
 }
 
 .film-row {
@@ -1165,4 +1181,109 @@ button .short {
 /* Das Raster beim Ausrichten fängt keine Zeiger ab. */
 .crop.align {
   pointer-events: none;
+}
+
+/* ---- Bewegung ------------------------------------------------------------- */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  animation: panel 200ms ease-out;
+}
+
+@keyframes panel {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+/* Beim Öffnen geht das Vorschaubild in den Abzug über, wie im Entwickler. */
+.viewer {
+  transition: opacity 600ms ease-in-out;
+}
+
+.viewer[data-hidden='true'] {
+  opacity: 0;
+}
+
+.thumbnail {
+  position: absolute;
+  top: 8px;
+  left: 16px;
+  width: calc(100% - 32px);
+  height: calc(100% - 24px - var(--tap));
+}
+
+.growing {
+  position: fixed;
+  z-index: 10;
+  transform-origin: top left;
+  pointer-events: none;
+}
+
+/* Blatt von unten: ein Griff zeigt, dass man es wegwischen kann. */
+@media (max-width: 899px) and (min-height: 541px) {
+  .picker-list::before {
+    content: '';
+    display: block;
+    width: 32px;
+    height: 4px;
+    margin: 0 auto 8px;
+    border-radius: 2px;
+    background: var(--control);
+  }
+}
+
+button.primary {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+button.primary[data-working] {
+  opacity: 1;
+}
+
+button.primary .progress {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(255 255 255 / 0.35);
+  transform-origin: left;
+  transition: scale 200ms ease-out;
+}
+
+button.primary .progress[data-unknown] {
+  width: 35%;
+  animation: band 1200ms ease-in-out infinite;
+}
+
+@keyframes band {
+  from {
+    translate: -100% 0;
+  }
+
+  to {
+    translate: 290% 0;
+  }
+}
+
+.done {
+  animation: done 300ms cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes done {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
 }

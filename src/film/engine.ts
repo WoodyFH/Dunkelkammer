@@ -44,6 +44,8 @@ export interface RenderOptions {
   grain?: boolean;
   /** Ausschnitt: Größe auf Stufe 0 der Quelle und Ergebnispixel zu Quellpixel. */
   frame?: { width: number; height: number; toSource: readonly number[] };
+  /** Anteil der fertigen Kacheln, für die Anzeige beim Export. */
+  onProgress?: (done: number) => void;
   /** Ohne Film entwickeln. */
   filmOff?: boolean;
   /** Streulicht beim Betrachten des Abzugs (nur sein Mittelwert). */
@@ -632,6 +634,9 @@ export class FilmEngine {
           device.queue.submit([encoder.finish()]);
           // Warten hält die Warteschlange kurz und lässt Abbrüche zu.
           await device.queue.onSubmittedWorkDone();
+          const across = Math.ceil(width / core);
+          const finished = Math.floor(y / coreRows) * across + Math.floor(x / core) + 1;
+          options.onProgress?.(finished / (across * Math.ceil(height / coreRows)));
 
           if (captured) {
             for (const [i, out] of [captured.cmy, captured.rgb].entries()) {

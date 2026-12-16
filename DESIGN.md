@@ -32,6 +32,18 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 - Am Handy bleibt beim Scrollen ein Streifen von rund 8 mm mit der Bildmitte oben stehen.
 - Anfasser sind weiße Quadrate mit dunklem Rand und 44 px Trefferfläche.
 
+## Bewegung
+
+Level „dezent“. Bewegung antwortet auf eine Geste oder macht einen Wechsel verständlich. Mit „Bewegung reduzieren“ entfällt alles.
+
+- Beim Öffnen geht das Vorschaubild in 600 ms in den Abzug über (bewusst länger als sonst, wie im Entwickler).
+- Filmwechsel blendet in 250 ms über. Reglerziehen blendet nie, es soll direkt wirken. „Neutral halten“ schaltet hart um, so sieht man den Unterschied.
+- Der Reiterstrich gleitet, der Inhalt darunter blendet ein.
+- Zoom fährt ans Ziel, Verschieben läuft nach und federt am Rand zurück.
+- Die Filmliste lässt sich als Blatt nach unten wegwischen. Das angetippte Bild im Kontaktbogen wächst ins Foto.
+- Der Exportknopf zeigt den Fortschritt (beim Demosaicing als laufendes Band, weil es keinen Zwischenstand gibt) und danach ein Häkchen.
+- Nicht gewünscht: Wert groß über dem Foto beim Ziehen, Einrasten am Startwert.
+
 ## Regeln
 
 - Kantig und fein. Radien 2 und 4 px, Linien 1 px, Reglerbahn 2 px mit schmalem Knopf.

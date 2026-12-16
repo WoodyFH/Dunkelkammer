@@ -8,7 +8,8 @@ interface Props {
   current: string;
   /** Fertige Bilder je Film, sobald gerechnet. */
   images: Record<string, ImageData>;
-  onChoose: (id: string) => void;
+  /** `image` ist das angetippte Bild, für den Übergang. */
+  onChoose: (id: string, image: HTMLCanvasElement | null) => void;
   onClose: () => void;
 }
 
@@ -41,7 +42,7 @@ export function ContactSheet({ open, films, current, images, onChoose, onClose }
                 <button
                   type="button"
                   aria-current={film.id === current}
-                  onClick={() => onChoose(film.id)}
+                  onClick={(event) => onChoose(film.id, event.currentTarget.querySelector('canvas'))}
                 >
                   <Frame image={images[film.id]} />
                   <span>{film.name}</span>

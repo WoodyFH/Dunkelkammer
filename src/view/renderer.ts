@@ -5,6 +5,7 @@
  * laufende Rechnung in voller Auflösung ab.
  */
 import { multiply, type Framing } from '../film/geometry.ts';
+import { easeOut, FADE_MS, reduced } from './motion.ts';
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
 import { FilmEngine, type Boost } from '../film/engine.ts';
 import type { FilmSetup } from '../film/setup.ts';
@@ -19,6 +20,7 @@ struct Uniforms {
   origin: vec2f,
   imageSize: vec2f,
   scale: f32,
+  alpha: f32,
   toDisplay: mat3x3f,
   // Bildkoordinaten zu Texturkoordinaten, beim Neutralen mit dem Ausschnitt
   map: mat3x3f,
@@ -47,7 +49,8 @@ fn encode(c: vec3f) -> vec3f {
     || any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
     return vec4f(0.0);
   }
-  return vec4f(encode(clamp(u.toDisplay * linear, vec3f(0.0), vec3f(1.0))), 1.0);
+  // Vormultipliziert, damit sich zwei Abzüge überblenden lassen.
+  return vec4f(encode(clamp(u.toDisplay * linear, vec3f(0.0), vec3f(1.0))) * u.alpha, u.alpha);
 }
 `;
 
@@ -93,6 +96,8 @@ export interface Look {
   framing: Framing;
   /** Ohne Film entwickeln. */
   off?: boolean;
+  /** Welcher Film. Wechselt er, wird weich übergeblendet. */
+  key: string;
 }
 
 /** Mittelwert einer kleinen Fläche der linearen Daten. */
@@ -115,6 +120,8 @@ export interface RendererEvents {
   /** Ein Abzug ist fertig und kann gezeigt werden. `look` sind seine Werte. */
   onRendered: (stage: Stage, ms: number, look: Look) => void;
   onError: (message: string) => void;
+  /** Fortschritt der Rechnung in voller Auflösung. */
+  onProgress?: (done: number) => void;
 }
 
 interface Layer {
@@ -123,6 +130,7 @@ interface Layer {
   uniforms: GPUBuffer;
   /** Mit welchem Ausschnitt gerechnet wurde. */
   framing?: Framing;
+  key?: string;
 }
 
 const OUT_OF_MEMORY =
@@ -138,6 +146,8 @@ export class Renderer {
   private input: Layer | null = null;
   private preview: Layer | null = null;
   private full: Layer | null = null;
+  /** Der alte Abzug, während der neue eingeblendet wird. */
+  private fade: { from: Layer; start: number } | null = null;
 
   private gain: ((x: number, y: number) => number) | null = null;
   private pendingPicture: { picture: Picture; size: Size } | null = null;
@@ -173,7 +183,19 @@ export class Renderer {
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module, entryPoint: 'fullscreen' },
-      fragment: { module, entryPoint: 'show', targets: [{ format }] },
+      fragment: {
+        module,
+        entryPoint: 'show',
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+            },
+          },
+        ],
+      },
     });
     this.sampler = device.createSampler({
       magFilter: 'linear',
@@ -271,7 +293,9 @@ export class Renderer {
       const level = stale ? previewLevel(frame ?? source) : 0;
       // Passt die vorhandene Textur nicht, wird in eine neue gerechnet und erst
       // danach getauscht. So bleibt das alte Bild bis dahin sichtbar.
-      const layer = this.target(stale ? this.preview : this.full, frame ?? source, level);
+      // Bei einem anderen Film bleibt der alte Abzug zum Überblenden stehen.
+      const swap = stale && !!this.preview && this.preview.key !== look.key && !reduced();
+      const layer = this.target(stale ? (swap ? null : this.preview) : this.full, frame ?? source, level);
       this.abort = new AbortController();
       try {
         await this.checked(() =>
@@ -284,6 +308,7 @@ export class Renderer {
             boost,
             frame,
             filmOff: look.off,
+            onProgress: stale ? undefined : this.events.onProgress,
             grain: true,
             glare: true,
             // Die Vorschau läuft immer zu Ende, sonst sieht man beim Ziehen nichts.
@@ -298,8 +323,12 @@ export class Renderer {
       buildMips(this.device, layer.texture);
       await this.device.queue.onSubmittedWorkDone();
       layer.framing = look.framing;
+      layer.key = look.key;
       if (stale) {
-        if (this.preview !== layer) this.release(this.preview);
+        if (swap) {
+          this.release(this.fade?.from ?? null);
+          this.fade = { from: this.preview!, start: performance.now() };
+        } else if (this.preview !== layer) this.release(this.preview);
         this.preview = layer;
         this.previewVersion = version;
       } else {
@@ -398,7 +427,9 @@ export class Renderer {
     // Der alte Abzug der Vorschau bleibt sichtbar, bis der neue gerechnet ist.
     this.release(this.input);
     this.release(this.full);
+    this.release(this.fade?.from ?? null);
     this.input = this.full = null;
+    this.fade = null;
     this.previewVersion = this.fullVersion = -1;
     this.fullSize = size;
     this.complete = picture.complete;
@@ -520,17 +551,55 @@ export class Renderer {
    * Zeichnet den Ausschnitt. `size` ist die Bildgröße in voller Auflösung, die
    * Textur darf kleiner sein (Vorschau).
    */
-  draw(view: View, size: Size, show: Show, framing: Framing) {
+  /** Gibt zurück, ob noch eine Überblendung läuft. */
+  draw(view: View, size: Size, show: Show, framing: Framing): boolean {
     // Liegt die volle Auflösung vor, zeigt sie jede Zoomstufe, mit demselben
     // Korn wie im Export.
     const film = this.fullReady ? this.full : this.preview;
     const layer = show === 'neutral' ? this.input : film;
-    if (!layer) return;
-    const surface = this.context.canvas;
-    const corner = origin(view, surface);
-    // Uniforms: Ecke, Bildgröße, Maßstab, dann die Matrix ab Float 8.
+    if (!layer) return false;
+
+    // Der Stapel von unten nach oben, je mit seiner Deckkraft.
+    let stack: [Layer, number][] = [[layer, 1]];
+    let fading = false;
+    if (this.fade && show !== 'neutral' && layer === this.preview) {
+      const alpha = easeOut(Math.min(1, (performance.now() - this.fade.start) / FADE_MS));
+      if (alpha < 1) {
+        stack = [[this.fade.from, 1], [layer, alpha]];
+        fading = true;
+      } else {
+        this.release(this.fade.from);
+        this.fade = null;
+      }
+    }
+
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          loadOp: 'clear',
+          storeOp: 'store',
+          clearValue: [0, 0, 0, 0],
+        },
+      ],
+    });
+    pass.setPipeline(this.pipeline);
+    for (const [item, alpha] of stack) {
+      this.uniforms(item, view, size, show, framing, alpha);
+      pass.setBindGroup(0, item.bindGroup);
+      pass.draw(3);
+    }
+    pass.end();
+    this.device.queue.submit([encoder.finish()]);
+    return fading;
+  }
+
+  private uniforms(layer: Layer, view: View, size: Size, show: Show, framing: Framing, alpha: number) {
+    const corner = origin(view, this.context.canvas);
+    // Ecke, Bildgröße, Maßstab, Deckkraft, dann die Matrizen ab Float 8 und 20.
     const data = new Float32Array(32);
-    data.set([corner.x, corner.y, size.width, size.height, view.scale]);
+    data.set([corner.x, corner.y, size.width, size.height, view.scale, alpha]);
     const m = this.toDisplay[show];
     for (let column = 0; column < 3; column++) {
       for (let row = 0; row < 3; row++) data[8 + column * 4 + row] = m[row * 3 + column]!;
@@ -550,31 +619,14 @@ export class Renderer {
       for (let row = 0; row < 3; row++) data[20 + column * 4 + row] = map[row * 3 + column]!;
     }
     this.device.queue.writeBuffer(layer.uniforms, 0, data);
-
-    const encoder = this.device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: [0, 0, 0, 0],
-        },
-      ],
-    });
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, layer.bindGroup);
-    pass.draw(3);
-    pass.end();
-    this.device.queue.submit([encoder.finish()]);
   }
 
   /** JPEG in voller Auflösung. Nur gültig, wenn `fullReady` stimmt. */
-  async exportJpeg(): Promise<Blob> {
+  async exportJpeg(onProgress?: (done: number) => void): Promise<Blob> {
     if (!this.fullReady) throw new Error('Die volle Auflösung ist noch nicht fertig.');
     this.locked = true;
     try {
-      return await exportJpeg(this.device, this.full!.texture, this.space);
+      return await exportJpeg(this.device, this.full!.texture, this.space, onProgress);
     } finally {
       this.locked = false;
       this.start();
@@ -592,7 +644,9 @@ export class Renderer {
       this.release(this.input);
       this.release(this.preview);
       this.release(this.full);
+      this.release(this.fade?.from ?? null);
       this.input = this.preview = this.full = null;
+      this.fade = null;
       this.engine?.destroy();
       this.engine = null;
     });

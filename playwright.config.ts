@@ -12,7 +12,13 @@ export default defineConfig({
     launchOptions: { args: ['--force-color-profile=srgb', '--enable-unsafe-webgpu'] },
   },
   projects: [
-    { name: 'app', testDir: 'tests/e2e', use: { baseURL: 'http://localhost:4180' } },
+    // Ohne Bewegung, damit kein Test mitten in einer Überblendung misst. Die
+    // Bewegungen selbst prüft motion.spec.ts und schaltet sie dort ein.
+    {
+      name: 'app',
+      testDir: 'tests/e2e',
+      use: { baseURL: 'http://localhost:4180', contextOptions: { reducedMotion: 'reduce' } },
+    },
     // Lädt Module direkt, braucht deshalb den Entwicklungsserver.
     { name: 'gpu', testDir: 'tests/gpu', use: { baseURL: 'http://localhost:5190' } },
   ],

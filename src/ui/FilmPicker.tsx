@@ -1,6 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import { useId, useRef, type KeyboardEvent, type ToggleEvent } from 'react';
 import { GROUPS, type Film } from '../film/films.ts';
+import { useSwipeDown } from './useSwipeDown.ts';
 
 interface Props {
   films: Film[];
@@ -15,6 +16,7 @@ interface Props {
 export function FilmPicker({ films, value, onChange }: Props) {
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
+  useSwipeDown(list);
   const current = films.find((film) => film.id === value)!;
   const close = () => list.current?.hidePopover();
 

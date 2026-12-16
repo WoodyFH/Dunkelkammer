@@ -1,4 +1,4 @@
-import { Download, FolderOpen, LayoutGrid, Share } from 'lucide-react';
+import { Check, Download, FolderOpen, LayoutGrid, Share } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
@@ -18,12 +18,14 @@ import { Controls } from './ui/Controls.tsx';
 import { EditPanel, type Tool } from './ui/EditPanel.tsx';
 import { Expert } from './ui/Expert.tsx';
 import { FilmPicker } from './ui/FilmPicker.tsx';
+import { Tabs } from './ui/Tabs.tsx';
 import { UpdateNotice } from './ui/UpdateNotice.tsx';
 import { AlignGrid, CropOverlay } from './view/CropOverlay.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
 import { previewLevel, type Look, type Picture, type Stage } from './view/renderer.ts';
 import { Thumbnail } from './view/Thumbnail.tsx';
 import { useStrip } from './view/useStrip.ts';
+import { growInto } from './view/motion.ts';
 
 const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
 
@@ -97,6 +99,7 @@ function makeLook(
   }
   return {
     setup,
+    key: off ? 'off' : film.id,
     framing: framed,
     off,
     boost: {
@@ -216,6 +219,11 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     images: {},
   });
   const photo = useRef<PhotoControls>(null);
+  /** Anteil des laufenden Exports, null solange es keinen Zwischenstand gibt. */
+  const [progress, setProgress] = useState<number | null>(null);
+  const [justExported, setJustExported] = useState(false);
+  /** Das Vorschaubild bleibt unter dem Abzug, bis der eingeblendet ist. */
+  const [developedIn, setDevelopedIn] = useState(false);
   const stage = useRef<HTMLElement>(null);
   useStrip(stage);
   const changedAt = useRef<number | null>(null);
@@ -223,6 +231,18 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const pendingDecode = useRef<{ level: Stage; timings: DecodeTimings }>(null);
   /** Werte des letzten Abzugs in voller Auflösung. */
   const [fullLook, setFullLook] = useState<Look>();
+
+  useEffect(() => {
+    if (!shown) return;
+    const timer = setTimeout(() => setDevelopedIn(true), 700);
+    return () => clearTimeout(timer);
+  }, [shown]);
+
+  useEffect(() => {
+    if (!justExported) return;
+    const timer = setTimeout(() => setJustExported(false), 2000);
+    return () => clearTimeout(timer);
+  }, [justExported]);
 
   // ---- Film und Regler -------------------------------------------------
   const [filmId, setFilmId] = useState(FILMS[0]!.id);
@@ -449,6 +469,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   const startExport = () => {
     // Exportiert wird der Ausschnitt, nicht das ganze Bild vom Zuschneiden.
     setTool(null);
+    setProgress(null);
+    setJustExported(false);
     setExported({ status: 'working', since: performance.now() });
     setWantFull(true);
   };
@@ -458,13 +480,17 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
   useEffect(() => {
     if (exportSince === null || !fullCurrent) return;
     let gone = false;
-    photo.current!.exportJpeg().then(
+    // Rechnung und Schreiben teilen sich den Balken.
+    photo.current!.exportJpeg((done) => setProgress(0.7 + 0.3 * done)).then(
       (blob) => {
         if (gone) return;
         const name = `${file.name.replace(/\.[^.]+$/, '')}-${filmOn ? film.suffix : 'ohne-film'}.jpg`;
         const result = new File([blob], name, { type: 'image/jpeg' });
         setTimings((all) => ({ ...all, export: performance.now() - exportSince }));
-        if (!sharing(result)) download(result);
+        if (!sharing(result)) {
+          download(result);
+          setJustExported(true);
+        }
         setExported({ status: 'ready', file: result });
       },
       (reason: Error) => {
@@ -480,6 +506,8 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     if (exported.status !== 'ready') return;
     try {
       await navigator.share({ files: [exported.file] });
+      setJustExported(true);
+      setExported({ status: 'idle' });
     } catch (reason) {
       if ((reason as Error).name !== 'AbortError') download(exported.file);
     }
@@ -569,12 +597,30 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
       <button
         type="button"
         className="primary"
-        aria-label={exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}
+        aria-label={
+          exported.status === 'working' ? 'Wird exportiert' : justExported ? 'Exportiert' : 'Foto exportieren'
+        }
         onClick={startExport}
         disabled={!shown || !look || exported.status === 'working'}
+        data-working={exported.status === 'working' || undefined}
       >
-        <Download aria-hidden="true" size={20} strokeWidth={1.5} />
-        <span className="long">{exported.status === 'working' ? 'Wird exportiert' : 'Foto exportieren'}</span>
+        {exported.status === 'working' && (
+          // Beim Demosaicing gibt es keinen Zwischenstand, dann läuft ein Band.
+          <span
+            className="progress"
+            aria-hidden="true"
+            data-unknown={progress === null || undefined}
+            style={progress === null ? undefined : { scale: `${progress} 1` }}
+          />
+        )}
+        {justExported ? (
+          <Check className="done" aria-hidden="true" size={20} strokeWidth={2} />
+        ) : (
+          <Download aria-hidden="true" size={20} strokeWidth={1.5} />
+        )}
+        <span className="long">
+          {exported.status === 'working' ? 'Wird exportiert' : justExported ? 'Exportiert' : 'Foto exportieren'}
+        </span>
         <span className="short" aria-hidden="true">
           Export
         </span>
@@ -591,17 +637,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
     <>
       <header>
         <h1>Dunkelkammer</h1>
-        <nav aria-label="Bereiche">
-          <button type="button" onClick={onOpen}>
-            Öffnen
-          </button>
-          <button type="button" aria-pressed={!editing} onClick={() => showTab(false)}>
-            Film
-          </button>
-          <button type="button" aria-pressed={editing} disabled={!shown} onClick={() => showTab(true)}>
-            Bearbeiten
-          </button>
-        </nav>
+        <Tabs editing={editing} editDisabled={!shown} onOpen={onOpen} onTab={showTab} />
         <div className="header-export">{exportButton}</div>
       </header>
 
@@ -618,7 +654,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
               {error}
             </p>
           )}
-          {!shown && !error && thumbnail && (
+          {!developedIn && !error && thumbnail && (
             <Thumbnail {...thumbnail} label={`Vorschaubild von ${file.name}`} />
           )}
           {developed && size && framed && (
@@ -649,6 +685,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
                 onRendered={onRendered}
                 onScale={onScale}
                 onError={setError}
+                onProgress={(done) => setProgress(0.7 * done)}
               />
             </div>
           )}
@@ -660,6 +697,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         </section>
 
         <aside>
+          <div className="panel" key={editing ? 'edit' : 'film'}>
           {editing && settings ? (
             <EditPanel
               geometry={geometry}
@@ -751,6 +789,7 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
               <About />
             </>
           )}
+          </div>
           <div className="panel-export">{exportButton}</div>
         </aside>
       </main>
@@ -760,7 +799,9 @@ function Developer({ file, onOpen }: { file: File; onOpen: () => void }) {
         films={FILMS}
         current={filmId}
         images={sheet.images}
-        onChoose={(id) => {
+        onChoose={(id, image) => {
+          const surface = stage.current?.querySelector('.surface');
+          if (image && surface) growInto(image, surface);
           closeSheet();
           chooseFilm(id);
         }}
