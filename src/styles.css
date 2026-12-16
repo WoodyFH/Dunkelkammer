@@ -224,8 +224,26 @@ aside {
   color: var(--text-muted);
 }
 
-.film a {
-  color: inherit;
+.about {
+  max-width: 48ch;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: left;
+}
+
+.about summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.about p {
+  margin-top: 8px;
+}
+
+.about a {
+  color: var(--text);
 }
 
 dl div {

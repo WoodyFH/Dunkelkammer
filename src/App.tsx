@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { About } from './About.tsx';
 import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
 import { NEUTRAL_SETTINGS, prepare } from './film/setup.ts';
@@ -82,6 +83,7 @@ export function App() {
           <button type="button" className="primary" onClick={open}>
             RAW-Datei öffnen
           </button>
+          <About />
         </main>
       )}
     </div>
@@ -235,16 +237,10 @@ function Developer({ file }: { file: File }) {
               Näherung: Das Spektrum wird aus RGB rekonstruiert, die Stärke der Kuppler ist geschätzt.
               Korn und Halation folgen.
             </p>
-            <p className="note">
-              Filmdaten aus{' '}
-              <a href="https://github.com/andreavolpato/spektrafilm">spektrafilm</a> von Andrea
-              Volpato,{' '}
-              <a href={`${import.meta.env.BASE_URL}data/SPEKTRAFILM_LICENSE.txt`}>CC BY-SA 4.0</a>,
-              für die App umgerechnet.
-            </p>
           </div>
         )}
         {developed && <Facts name={file.name} developed={developed} timings={timings} />}
+        <About />
       </aside>
     </main>
   );
