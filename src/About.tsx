@@ -26,7 +26,8 @@ export function About() {
         <a href={license('libraw-COPYRIGHT.txt')}>Hinweise</a>) über{' '}
         <a href="https://github.com/colorhythm/libraw-wasm">libraw-wasm</a> (
         <a href={license('libraw-wasm-MIT.txt')}>MIT</a>). Die Oberfläche nutzt React (
-        <a href={license('react-MIT.txt')}>MIT</a>).
+        <a href={license('react-MIT.txt')}>MIT</a>) und typed-cstruct (
+        <a href={license('typed-cstruct.txt')}>MIT</a>).
       </p>
     </details>
   );
