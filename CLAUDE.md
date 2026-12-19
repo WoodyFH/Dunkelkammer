@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 5, E3 (Licht, Farbe, Details) und die Filmrolle sind fertig. Als Nächstes Masken, dann Fokus-Effekt. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, E3 (Licht, Farbe, Details), die Filmrolle und die Masken sind fertig. Als Nächstes der Fokus-Effekt. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
 
@@ -14,8 +14,8 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3 und die Filmrolle.
-- Danach Masken (Pinsel, Ellipse, Lasso, weiche Kante, bei Diafilm nur Filmbelichtung), **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3, die Filmrolle und die Masken.
+- Danach **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
 
 **Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.
 
@@ -53,6 +53,7 @@ src/film/data.ts           Lädt die Tabellen aus public/data/
 src/film/films.ts          Alle Filme mit Beschreibung, Papier und Push-Profilen
 src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
 src/film/adjust.ts        Licht, Farbe und Details des Fotos vor dem Film
+src/film/masks.ts         Masken: Formen, weiche Kante, Textur mit vier Werten je Pixel
 src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
 src/film/shader.ts         Dasselbe in WGSL, dazu die Schritte je Kachel und das Korn
 src/film/blur.ts           Gaußfilter und rekursiver Filter wie in spektrafilm
@@ -60,7 +61,9 @@ src/film/engine.ts         Ablauf je Kachel, Vorlauf, Wiederverwendung von Zwisc
 src/film/gpu.ts            Tabellen auf der Grafikkarte
 src/view/renderer.ts       Vorschau und volle Auflösung, Anzeige mit Zoom
 src/view/exportJpeg.ts     JPEG in Streifen aus der Textur
-src/ui/                    Filmliste, Regler, Expertenmodus, Kontaktbogen, Versionshinweis
+src/ui/                    Filmliste, Regler, Expertenmodus, Kontaktbogen, Versionshinweis, Maskenliste
+src/view/MaskOverlay.tsx   Fläche, Lasso und Ellipsen-Anfasser über dem Foto
+src/view/useMaskEditor.ts  Auswahl, Malen und Lasso der Masken
 src/App.tsx                Zusammenspiel von Dekodieren, Regler, Abzug und Export
 reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
 tests/gpu/                 Shader gegen spektrafilm
@@ -123,6 +126,17 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Details** laufen über Nachbarn, vor dem Film, in µm auf dem Film (Schärfe 9, Struktur 280, Farbrauschen 22) und damit unabhängig von Auflösung und Ausschnitt. Farbrauschen glättet nur die Farbe, Schärfe und Struktur sind unscharfe Masken.
 - Die Werte gehören zum einzelnen Bild (`Photo.edit`). „Auf alle Fotos übertragen“ kopiert sie.
 - Der Belichtungsmesser und die Lichterschätzung rechnen die Bearbeitung mit.
+
+## Masken
+
+- `src/film/masks.ts`. Eine Maske hat eine Form (Pinsel, Ellipse, Lasso), eine weiche Kante (0 bis 1, stufenlos), Umkehren, Ausblenden und vier Wirkungen: Belichtung des Films (EV, mehr ist heller), Belichtung des Abzugs (EV, mehr ist dunkler, wie der Expertenregler), Druckfilter Gelb (Kühl/Warm) und Magenta (Grün/Magenta) in CC. Mehrere Masken addieren sich.
+- Orte und Längen stehen in Anteilen der langen Kante des ungeschnittenen Bilds, Ursprung links oben. Daraus entsteht eine Textur `rgba16float` mit längster Kante 1536 (R Film, G Abzug, B Gelb, A Magenta). Sie liegt in Koordinaten des Bilds, der Shader findet sie über `sourceUv()` auch im Ausschnitt.
+- **Film** wirkt in `exposed()` und in `tileNeutral`, also noch vor Streuung, Halation und Korn. **Abzug und Filter** wirken nur in `printAndScan()`, das Negativ bleibt unberührt. Die Filter laufen über `printThrough()` mit den Tabellen `lamp` und `paperSensitivity`, genau wie `paperLight` in `setup.ts`. Ohne Filterwert nimmt der Shader den alten Weg.
+- Beim Diafilm und ohne Film gibt es keinen Abzug, dort zählt nur die Belichtung des Films. Bei Schwarz-Weiß gibt es keine Druckfilter. `buildField(masks, size, { print, filter })` setzt das um.
+- Zwischenstufen der Engine: `Look.masks.filmKey` steckt im Schlüssel der vorgelagerten Stufen, die Abzugswerte nicht. Ein Regler für den Abzug rechnet deshalb nur Abzug und Scan neu.
+- Die Maske gehört zum Foto (`Photo.masks`), sie wird nicht auf andere übertragen. Der Belichtungsmesser und die Lichterschätzung rechnen sie nicht mit.
+- **Bedienung.** Pinsel (Größe, Deckkraft, Radierer, Strich zurück), Radial (Mitte, Seiten, oberer Punkt zum Drehen, auch mit Pfeiltasten), Lasso frei (schließt beim Loslassen) und Lasso mit Ecken (Tipp auf den ersten Punkt schließt). Der kleine Ring zeigt, wo sich das Lasso schloss. Ein zweiter Finger bricht den Strich ab und zoomt. Die gewählte Maske ist rot eingefärbt, das lässt sich abschalten.
+- Gemalt wird ohne Wirkung, bis der Strich fertig ist, dann rechnet die Vorschau neu. Rechenzeit der Textur in Node: Ellipse 100 bis 170 ms beim ersten Mal, bei geändertem Wert rund 50 ms. Ein neuer Strich kommt dank gemerktem Stand ohne die alten aus.
 
 ## Filmrolle
 

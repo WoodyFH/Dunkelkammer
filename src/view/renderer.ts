@@ -8,6 +8,7 @@ import { multiply, type Framing } from '../film/geometry.ts';
 import { easeOut, FADE_MS, reduced } from './motion.ts';
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
 import { FilmEngine, type Boost } from '../film/engine.ts';
+import type { MaskField } from '../film/masks.ts';
 import type { FilmSetup } from '../film/setup.ts';
 import { buildMips, createImageTexture, writeImage } from '../film/texture.ts';
 import { vignetteGain, type Vignette } from '../raw/dng.ts';
@@ -102,6 +103,8 @@ export interface Look {
   off?: boolean;
   /** Welcher Film. Wechselt er, wird weich übergeblendet. */
   key: string;
+  /** Masken für Film und Abzug, in Koordinaten des ungeschnittenen Bilds. */
+  masks?: MaskField;
 }
 
 /** Mittelwert einer kleinen Fläche der linearen Daten. */
@@ -147,6 +150,8 @@ export class Renderer {
   private readonly toDisplay: Record<Show, number[]>;
 
   private engine: FilmEngine | null = null;
+  /** Die Maskentextur, solange ihr Inhalt derselbe bleibt. */
+  private maskTexture: { key: string; texture: GPUTexture } | null = null;
   private input: Layer | null = null;
   private preview: Layer | null = null;
   private full: Layer | null = null;
@@ -312,6 +317,7 @@ export class Renderer {
             boost,
             frame,
             filmOff: look.off,
+            masks: this.masksOf(look),
             onProgress: stale ? undefined : this.events.onProgress,
             grain: true,
             glare: true,
@@ -388,6 +394,7 @@ export class Renderer {
             target: texture,
             boost: look.boost,
             frame,
+            masks: this.masksOf(look),
             grain: true,
             glare: true,
           }),
@@ -451,6 +458,33 @@ export class Renderer {
       buildMips(this.device, texture);
       this.input = this.layer(texture);
     });
+  }
+
+  /** Legt die Masken auf die Grafikkarte, wenn sie neu sind. */
+  private masksOf(look: Look): { texture: GPUTexture; film: boolean; print: boolean; filmKey: string } | undefined {
+    const field = look.masks;
+    if (!field) return undefined;
+    if (this.maskTexture?.key !== field.key) {
+      this.maskTexture?.texture.destroy();
+      const texture = this.device.createTexture({
+        size: [field.width, field.height],
+        format: 'rgba16float',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      this.device.queue.writeTexture(
+        { texture },
+        field.data as Uint16Array<ArrayBuffer>,
+        { bytesPerRow: field.width * 8 },
+        [field.width, field.height],
+      );
+      this.maskTexture = { key: field.key, texture };
+    }
+    return {
+      texture: this.maskTexture.texture,
+      film: field.film,
+      print: field.print,
+      filmKey: field.filmKey,
+    };
   }
 
   /** Der Ausschnitt in Pixeln der Eingabetextur, die auch halb so groß sein kann. */
@@ -653,6 +687,8 @@ export class Renderer {
       this.fade = null;
       this.engine?.destroy();
       this.engine = null;
+      this.maskTexture?.texture.destroy();
+      this.maskTexture = null;
       this.device.destroy();
     });
   }

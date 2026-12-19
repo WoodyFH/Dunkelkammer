@@ -7,6 +7,7 @@
 import { FILMS } from './film/films.ts';
 import { NO_EDIT, type Edit } from './film/adjust.ts';
 import { NO_GEOMETRY, type Geometry } from './film/geometry.ts';
+import { NO_MASKS, type Mask } from './film/masks.ts';
 import type { Settings } from './film/setup.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
 
@@ -27,6 +28,8 @@ export interface Photo {
   exposureEv: number;
   /** Licht, Farbe und Details dieses Bildes. */
   edit: Edit;
+  /** Masken für Film und Abzug, in Koordinaten des ungeschnittenen Bilds. */
+  masks: Mask[];
   /** Eigene Einstellungen, sonst gelten die der Rolle. */
   own?: RollLook;
   /** Stand beim letzten Export. */
@@ -41,13 +44,14 @@ export const newPhoto = (file: File, id: number): Photo => ({
   history: [NO_GEOMETRY],
   exposureEv: 0,
   edit: NO_EDIT,
+  masks: NO_MASKS,
 });
 
 /** Alles, was das exportierte Bild bestimmt. */
 export const signature = (photo: Photo, look: RollLook) =>
-  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit]);
+  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit, photo.masks]);
 
-const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT]);
+const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT, NO_MASKS]);
 
 /** So, wie es ist, noch nicht exportiert. Vor dem Verwerfen wird dann gefragt. */
 export const isUnsaved = (photo: Photo, shared: RollLook) =>

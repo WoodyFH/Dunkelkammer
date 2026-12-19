@@ -1508,3 +1508,161 @@ button.primary .progress[data-unknown] {
   flex-direction: column;
   gap: 8px;
 }
+
+/* ---- Masken --------------------------------------------------------------- */
+
+.stage[data-tool='masks'] .surface {
+  cursor: crosshair;
+}
+
+/* Beim Malen gehört die Berührung dem Pinsel, die Seite scrollt dann nicht mit. */
+.stage[data-paint] .surface {
+  touch-action: none;
+}
+
+.masks-panel,
+.mask-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mask-controls {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.masks-panel .row.add {
+  flex-wrap: wrap;
+}
+
+.mask-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mask-list li {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.mask-list .pick {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.mask-list li[data-selected] .pick {
+  border-color: var(--accent);
+}
+
+/* Die Fläche der gewählten Maske, über dem Foto und unter den Anfassern. */
+.crop.masks {
+  pointer-events: none;
+}
+
+.crop.masks button.handle {
+  pointer-events: auto;
+}
+
+.mask-tint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.crop.masks .mask-outline-back {
+  fill: none;
+  stroke: #000;
+  stroke-width: 3;
+}
+
+.crop.masks .mask-outline {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+}
+
+.crop.masks .mask-live {
+  fill: none;
+  stroke: rgb(229 60 50 / 0.55);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.crop.masks .mask-live.erase {
+  stroke: rgb(255 255 255 / 0.4);
+}
+
+.crop.masks .mask-brush {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1;
+}
+
+.crop.masks button.handle.center::after {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.crop.masks button.handle.turn::after {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Der erste Punkt eines Lassos, an dem es sich schließen lässt. */
+.crop.masks button.handle.close::after {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.mask-start {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--accent);
+  outline: 1px solid #000;
+  pointer-events: none;
+}
+
+/* Ein Kreisring, der sich beim Schließen vom ersten Punkt aus aufweitet. */
+.mask-ring {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  translate: -50% -50%;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: ring 450ms ease-out forwards;
+}
+
+@keyframes ring {
+  from {
+    scale: 0.6;
+    opacity: 1;
+  }
+  to {
+    scale: 3;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mask-ring {
+    animation-duration: 1ms;
+  }
+}

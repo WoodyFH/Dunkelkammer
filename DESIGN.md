@@ -36,6 +36,10 @@ Richtung „Apple-clean“ in dunkel, Motion-Level dezent. Die Richtung steht fe
 
 Drei Bereiche unter „Bearbeiten“, die wie die anderen Werkzeuge aufklappen. Alle Regler gehen von −100 bis 100 mit dem Nullpunkt in der Mitte, Schärfe und Farbrauschen nur von 0 an.
 
+## Masken
+
+Ein Bereich unter „Bearbeiten“ wie die anderen. Oben vier Knöpfe für die Form (Pinsel, Radial, Lasso frei, Lasso mit Ecken), darunter die Liste mit Auge und Papierkorb, darunter die Regler der gewählten Maske. Die Fläche der gewählten Maske liegt rot und halbtransparent über dem Foto, Linien und Anfasser sind weiß mit dunkler Kontur. Der Anfasser zum Drehen und der erste Lassopunkt tragen den Akzent. Beim Schließen des Lassos weitet sich ein Kreisring vom ersten Punkt aus (450 ms, ohne Bewegung sofort weg). Beim Malen gehört die Berührung dem Pinsel.
+
 ## Mehrere Fotos
 
 Unter dem Foto eine schmale Leiste mit kleinen Bildern, „+“, „×“ und „Alle exportieren“. Ein Haken zeigt exportierte, ein gelber Punkt eigene Einstellungen. Der Kontaktbogen richtet die Spaltenzahl nach dem Format des Fotos. Über der Zeichenfläche der normale Zeiger, beim Vergrößern die Hand. Während des Ladens läuft ein Band unter dem Hinweis.
@@ -84,7 +88,7 @@ Level „dezent“. Bewegung antwortet auf eine Geste oder macht einen Wechsel v
 
 Eingeklappt unter den fünf Reglern, mit denselben Reglerzeilen. Er sammelt Filmformat, Papier, Druckbelichtung, Vorbelichtung, Kuppler, Sättigung, Halationsradius, Lichterschätzung und Scanschärfe. Geschätzte Werte tragen „Näherung“.
 
-## Kommende Werkzeuge (noch nicht gebaut)
+## Werkzeuge im Foto
 
 Ausschnitt, Belichtungsmesser und Masken bedient man im Foto. Solange ein Werkzeug offen ist, ersetzen seine Regler die Filmregler, und „Fertig“ und „Zurücksetzen“ stehen fest an derselben Stelle. Alles lässt sich rückgängig machen. Messmarke, Raster und Maskenränder sind in Weiß mit dunkler Kontur gezeichnet, nie im Akzent, damit sie die Bildfarben nicht stören.
 

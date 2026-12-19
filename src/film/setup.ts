@@ -125,6 +125,14 @@ export interface FilmSetup {
   filmSpectral: Float64Array;
   /** Je Wellenlänge: Licht am Vergrößerer mal Empfindlichkeit der drei Papierschichten. */
   paperLight: Float64Array;
+  /** Dichten der Druckfilter in CC (Cyan, Magenta, Gelb), ohne Maske. */
+  printCc: Triple;
+  /** Je Wellenlänge vier Werte: Durchlass der drei Filter ohne Dichte, dann die Lampe. */
+  lamp: Float64Array;
+  /** Je Wellenlänge: Empfindlichkeit der drei Papierschichten. */
+  paperSensitivity: Float64Array;
+  /** Die Druckfilter lassen sich je Pixel verschieben, bei Schwarz-Weiß nicht. */
+  filter: boolean;
   /** Belichtet ein neutrales Mittelgrau wieder zu Mittelgrau. */
   printFactor: number;
   printLog: [number, number];
@@ -283,20 +291,27 @@ export function prepare(
   const filmEv = settings.exposureEv - (direct ? 0 : settings.pushStops);
 
   const paperLight = new Float64Array(WAVELENGTHS * 3);
+  const printCc: Triple = [0, 0, 0];
+  const lamp = new Float64Array(WAVELENGTHS * 4);
+  const paperSensitivity = new Float64Array(WAVELENGTHS * 3);
   if (paper) {
     // Licht des Vergrößerers hinter den Farbfiltern (Kodak-CC, 100 = Dichte 1).
     // Mehr Gelb macht den Abzug kühler, mehr Magenta grüner.
     const [c, m, y] = film.neutralFilters[paper.stock]!;
-    const transmittance = [c, m - (bw ? 0 : settings.tint), y - (bw ? 0 : settings.warm)].map(
-      (cc) => 10 ** (-cc / 100),
-    );
+    printCc.splice(0, 3, c, m - (bw ? 0 : settings.tint), y - (bw ? 0 : settings.warm));
+    const transmittance = printCc.map((cc) => 10 ** (-cc / 100));
     for (let l = 0; l < WAVELENGTHS; l++) {
       if (!filmSide.valid[l]) continue;
       let light = common.enlargerIlluminant[l]!;
       for (let i = 0; i < 3; i++) {
         light *= 1 - (1 - common.dichroicFilters[l]![i]!) * (1 - transmittance[i]!);
+        lamp[l * 4 + i] = common.dichroicFilters[l]![i]!;
       }
-      for (let k = 0; k < 3; k++) paperLight[l * 3 + k] = light * paper.sensitivity[l]![k]!;
+      lamp[l * 4 + 3] = common.enlargerIlluminant[l]!;
+      for (let k = 0; k < 3; k++) {
+        paperLight[l * 3 + k] = light * paper.sensitivity[l]![k]!;
+        paperSensitivity[l * 3 + k] = paper.sensitivity[l]![k]!;
+      }
     }
   }
 
@@ -344,6 +359,10 @@ export function prepare(
     densityMax,
     filmSpectral: filmSide.values,
     paperLight,
+    printCc,
+    lamp,
+    paperSensitivity,
+    filter: paper !== null && !bw,
     printFactor: 1,
     printLog: paper?.logExposure ?? [0, 1],
     printCurves: paper

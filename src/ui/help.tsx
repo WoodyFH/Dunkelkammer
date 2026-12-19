@@ -51,6 +51,18 @@ export const HELP = {
   sharpness: 'Betont feine Kanten und Details, bevor der Film das Bild belichtet.',
   structure: 'Betont mittlere und große Kontraste und macht Oberflächen plastischer. Nach links wirkt das Bild weicher.',
   colorNoise: 'Glättet bunte Flecken im Rauschen und lässt die Helligkeit stehen.',
+  maskFilm:
+    'Wie viel Licht der Film an dieser Stelle bekommt. Plus macht sie heller, minus dunkler. Der Film verarbeitet das wie eine echte Belichtung, helle Stellen laufen weich aus.',
+  maskPrint:
+    'Wie lange das Papier an dieser Stelle belichtet wird. Plus macht sie dunkler (nachbelichten), minus heller (abwedeln). Das Negativ bleibt gleich.',
+  maskWarm:
+    'Ein Druckfilter, der nur an dieser Stelle wirkt. Nach rechts wird sie wärmer und gelblicher, nach links kühler und bläulicher.',
+  maskTint:
+    'Der zweite Druckfilter, nur an dieser Stelle. Nach rechts geht sie ins Magenta, nach links ins Grüne.',
+  maskFeather:
+    'Wie weich die Kante ausläuft. Bei null ist sie hart, bei hundert geht die Maske über eine große Fläche ins Bild über.',
+  brushSize: 'Wie breit der Pinsel malt. Beim Zoomen wird er im Bild feiner, die Größe gilt immer für das Foto.',
+  brushOpacity: 'Wie kräftig ein Strich deckt. Wer mehrmals übermalt, verstärkt die Maske.',
   sharpen: 'Nachschärfen beim Scannen. Höhere Werte betonen Kanten und auch das Korn.',
 };
 

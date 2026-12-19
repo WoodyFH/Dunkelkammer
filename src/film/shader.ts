@@ -12,6 +12,8 @@ export interface TableLayout {
   printCurves: number;
   filmSpectral: number;
   paperLight: number;
+  lamp: number;
+  paperSensitivity: number;
   paperSpectral: number;
   scanLight: number;
   curvesLayers: number;
@@ -42,6 +44,8 @@ export function tableLayout(
     printCurves: take(curveSize),
     filmSpectral: take(wavelengths),
     paperLight: take(wavelengths),
+    lamp: take(wavelengths),
+    paperSensitivity: take(wavelengths),
     paperSpectral: take(wavelengths),
     scanLight: take(wavelengths),
     curvesLayers: take(curveSize * 3),
@@ -92,6 +96,9 @@ struct Params {
   tone: vec4f,
   tone2: vec4f,
   detail: vec4f,
+  // Dichte der Druckfilter in CC (Cyan, Magenta, Gelb), dann ein Schalter, ob sie
+  // sich je Pixel verschieben lassen
+  printCc: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -375,6 +382,8 @@ struct Tile {
   // Ausschnitt: Ergebnispixel zu Pixel der Quelle (beides Stufe 0)
   frame: mat3x3f,
   framed: u32,
+  // Bit 0: Masken ändern die Belichtung des Films, Bit 1: den Abzug
+  masks: u32,
 }
 
 @group(1) @binding(0) var<uniform> tile: Tile;
@@ -386,6 +395,8 @@ struct Tile {
 @group(1) @binding(6) var developed: texture_storage_2d<rgba16float, write>;
 @group(1) @binding(7) var<storage, read> tailField: array<vec4f>;
 @group(1) @binding(8) var<storage, read_write> bufE: array<vec4f>;
+// Masken in Koordinaten des ungeschnittenen Bilds: Film (EV), Abzug (EV), Gelb, Magenta
+@group(1) @binding(9) var maskTex: texture_2d<f32>;
 
 fn mirrorIndex(i: i32, n: i32) -> i32 {
   let period = 2 * n;
@@ -442,8 +453,42 @@ fn picture(at: vec2i) -> vec3f {
   return mix(top, bottom, f.y);
 }
 
+// Der Ort eines Ergebnispixels im ungeschnittenen Bild, 0 bis 1.
+fn sourceUv(at: vec2i) -> vec2f {
+  if (tile.framed == 0u) {
+    let q = vec2f(
+      f32(mirrorIndex(at.x, i32(tile.image.x))),
+      f32(mirrorIndex(at.y, i32(tile.image.y))),
+    );
+    return (q + 0.5) / vec2f(tile.image);
+  }
+  let scale = f32(1u << tile.level);
+  let q = tile.frame * vec3f((vec2f(at) + 0.5) * scale, 1.0);
+  return q.xy / q.z / vec2f(textureDimensions(source, 0));
+}
+
+// Die Masken an einem Ergebnispixel, weich zwischen den Texturpixeln.
+fn maskAt(at: vec2i) -> vec4f {
+  let size = vec2f(textureDimensions(maskTex));
+  let s = clamp(sourceUv(at), vec2f(0.0), vec2f(1.0)) * size - 0.5;
+  let base = vec2i(floor(s));
+  let f = s - floor(s);
+  let last = vec2i(size) - 1;
+  let lo = clamp(base, vec2i(0), last);
+  let hi = clamp(base + 1, vec2i(0), last);
+  let top = mix(textureLoad(maskTex, lo, 0), textureLoad(maskTex, vec2i(hi.x, lo.y), 0), f.x);
+  let bottom = mix(textureLoad(maskTex, vec2i(lo.x, hi.y), 0), textureLoad(maskTex, hi, 0), f.x);
+  return mix(top, bottom, f.y);
+}
+
+// Belichtungsfaktor des Films an einem Pixel, mit der Maske für die Filmbelichtung.
+fn filmGain(at: vec2i) -> f32 {
+  if ((tile.masks & 1u) == 0u) { return p.film.x; }
+  return p.film.x * exp2(maskAt(at).x);
+}
+
 fn exposed(at: vec2i) -> vec3f {
-  return boost(filmRaw(adjustPixel(picture(at))) * p.film.x);
+  return boost(filmRaw(adjustPixel(picture(at))) * filmGain(at));
 }
 
 @compute @workgroup_size(8, 8)
@@ -457,7 +502,7 @@ fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
 fn tileNeutral(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
   let at = tile.origin + vec2i(id.xy);
-  let rgb = clamp(p.neutral * (adjustPixel(picture(at)) * p.film.x), vec3f(0.0), vec3f(1.0));
+  let rgb = clamp(p.neutral * (adjustPixel(picture(at)) * filmGain(at)), vec3f(0.0), vec3f(1.0));
   bufT[id.y * tile.size + id.x] = vec4f(rgb, 1.0);
   let inner = id.xy - vec2u(tile.margin);
   if (all(id.xy >= vec2u(tile.margin))
@@ -616,12 +661,34 @@ fn tileGrain(@builtin(global_invocation_id) id: vec3u) {
 
 // ---- Abzug und Scan -------------------------------------------------------
 
-// Abzug und Scan. Ein Dia wird ohne Abzug gescannt.
-fn printAndScan(cmyFilm: vec3f) -> vec3f {
+// Licht durch das Negativ auf das Papier, mit verschobenen Druckfiltern. Wie
+// paperLight in setup.ts, nur mit der Dichte der Filter an diesem Pixel.
+fn printThrough(density: vec3f, warm: f32, tint: f32) -> vec3f {
+  let cc = vec3f(p.printCc.x, p.printCc.y - tint, p.printCc.z - warm);
+  let gate = exp2(-cc * (LOG2_10 / 100.0));
+  var out = vec3f(0.0);
+  for (var l = 0u; l < WAVELENGTHS; l++) {
+    let dye = t[FILMSPECTRAL + l];
+    let transmitted = exp2(-(dot(density, dye.rgb) + dye.a) * LOG2_10);
+    let lamp = t[LAMP + l];
+    let light = lamp.a
+      * (1.0 - (1.0 - lamp.r) * (1.0 - gate.x))
+      * (1.0 - (1.0 - lamp.g) * (1.0 - gate.y))
+      * (1.0 - (1.0 - lamp.b) * (1.0 - gate.z));
+    out += transmitted * light * t[PAPERSENSITIVITY + l].rgb;
+  }
+  return out;
+}
+
+// Abzug und Scan. Ein Dia wird ohne Abzug gescannt. Die Maske an diesem Pixel
+// gibt die Belichtung des Abzugs, Gelb und Magenta (Film siehe maskAt).
+fn printAndScan(cmyFilm: vec3f, mask: vec4f) -> vec3f {
   var scanned = cmyFilm;
   if (p.print.w < 0.5) {
-    let printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
-    let logPrint = log10Safe(printRaw * p.print.x + p.preflash.rgb);
+    var printRaw = throughDyes(cmyFilm, FILMSPECTRAL, PAPERLIGHT);
+    if (mask.z != 0.0 || mask.w != 0.0) { printRaw = printThrough(cmyFilm, mask.z, mask.w); }
+    let gain = select(p.print.x, p.print.x * exp2(mask.y), mask.y != 0.0);
+    let logPrint = log10Safe(printRaw * gain + p.preflash.rgb);
     scanned = curve(PRINTCURVES, logPrint, p.print.y, p.print.z);
   }
   let xyz = throughDyes(scanned, PAPERSPECTRAL, SCANLIGHT) + 1e-10 + tile.glare.rgb;
@@ -632,7 +699,9 @@ fn printAndScan(cmyFilm: vec3f) -> vec3f {
 fn tilePrintScan(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
   let i = id.y * tile.size + id.x;
-  bufB[i] = vec4f(printAndScan(bufA[i].rgb), 0.0);
+  var mask = vec4f(0.0);
+  if ((tile.masks & 2u) != 0u) { mask = maskAt(tile.origin + vec2i(id.xy)); }
+  bufB[i] = vec4f(printAndScan(bufA[i].rgb, mask), 0.0);
 }
 
 // Unscharf maskieren (bufE ist die weiche Fassung) und die Kachel ablegen.

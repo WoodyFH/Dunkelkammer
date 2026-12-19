@@ -10,8 +10,8 @@ const M16: Matrix = [
   [-0.002079, 0.048952, 0.953127],
 ];
 
-/** Acht 3×3-Matrizen (je 12 Floats) und zehn vec4. */
-const PARAM_FLOATS = 8 * 12 + 14 * 4;
+/** Acht 3×3-Matrizen (je 12 Floats) und fünfzehn vec4. */
+const PARAM_FLOATS = 8 * 12 + 15 * 4;
 
 interface Programs {
   layout: TableLayout;
@@ -88,6 +88,8 @@ export class FilmProcessor {
     put(layout.printCurves, setup.printCurves, 3);
     put(layout.filmSpectral, setup.filmSpectral, 4);
     put(layout.paperLight, setup.paperLight, 3);
+    put(layout.lamp, setup.lamp, 4);
+    put(layout.paperSensitivity, setup.paperSensitivity, 3);
     put(layout.paperSpectral, setup.paperSpectral, 4);
     put(layout.scanLight, setup.scanLight, 3);
     put(layout.curvesLayers, setup.curvesLayers, 3);
@@ -131,6 +133,7 @@ export class FilmProcessor {
     vector(...setup.adjust.tone);
     vector(...setup.adjust.tone2, setup.adjust.active ? 1 : 0);
     vector(setup.detail.sharpness * 1.5, setup.detail.structure, setup.detail.colorNoise, 0);
+    vector(...setup.printCc, setup.filter ? 1 : 0);
     this.device.queue.writeBuffer(this.params, 0, params);
   }
 

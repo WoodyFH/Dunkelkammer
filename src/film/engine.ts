@@ -48,6 +48,8 @@ export interface RenderOptions {
   onProgress?: (done: number) => void;
   /** Ohne Film entwickeln. */
   filmOff?: boolean;
+  /** Masken für Film und Abzug, in Koordinaten des ungeschnittenen Bilds. */
+  masks?: { texture: GPUTexture; film: boolean; print: boolean; filmKey: string };
   /** Streulicht beim Betrachten des Abzugs (nur sein Mittelwert). */
   glare?: boolean;
   seed?: number;
@@ -90,6 +92,7 @@ const BINDINGS = [
   'storageTexture',
   'read-only-storage',
   'storage',
+  'texture',
 ] as const;
 
 const PASSES = [
@@ -317,6 +320,15 @@ export class FilmEngine {
       usage: GPUTextureUsage.STORAGE_BINDING,
     });
     const target = options.target ?? placeholder;
+    // Ohne Masken liegt hier eine leere Textur, der Shader liest sie nicht.
+    const noMasks = options.masks
+      ? undefined
+      : device.createTexture({
+          size: [1, 1],
+          format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING,
+        });
+    const maskView = (options.masks?.texture ?? noMasks!).createView();
 
     const tileUniform = () =>
       buffer(TILE_FLOATS * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
@@ -335,6 +347,7 @@ export class FilmEngine {
           { binding: 6, resource: target.createView({ baseMipLevel: 0, mipLevelCount: 1 }) },
           { binding: 7, resource: { buffer: field } },
           { binding: 8, resource: { buffer: e } },
+          { binding: 9, resource: maskView },
         ],
       });
     const paramsGroup = device.createBindGroup({
@@ -568,6 +581,9 @@ export class FilmEngine {
       ints[18] = grainOn ? (setup.bw ? 2 : 1) : 0;
       floats.set(viewing, 20);
       floats.set(grain.values, 24);
+      const { masks } = options;
+      // Der Abzug kennt keine Masken, wo es keinen gibt.
+      ints[81] = (masks?.film ? 1 : 0) | (masks?.print && !setup.direct && !options.filmOff ? 2 : 0);
       if (frame) {
         // WGSL legt die Matrix spaltenweise ab.
         const m = frame.toSource;
@@ -584,7 +600,7 @@ export class FilmEngine {
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
       setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm, setup.push,
       setup.adjust, setup.detail,
-      frame, options.filmOff,
+      frame, options.filmOff, options.masks?.film ? options.masks.filmKey : '',
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);
     const reusable = single && !options.capture && !options.filmOff;
@@ -687,6 +703,7 @@ export class FilmEngine {
     } finally {
       for (const item of owned) item.destroy();
       placeholder.destroy();
+      noMasks?.destroy();
     }
   }
 

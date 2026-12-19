@@ -14,6 +14,7 @@ import { loadStock, type StockData } from './film/data.ts';
 import { FILMS, PAPERS, type Film } from './film/films.ts';
 import { apply, framing, NO_GEOMETRY, type Framing, type Geometry, type Point } from './film/geometry.ts';
 import { adjustPixel, type Edit } from './film/adjust.ts';
+import { buildField, type Mask, type MaskField } from './film/masks.ts';
 import { lightnessAt, solveExposure } from './film/meter.ts';
 import type { Highlights } from './film/highlights.ts';
 import { filmRaw } from './film/model.ts';
@@ -28,6 +29,8 @@ import { EditPanel, type Tool } from './ui/EditPanel.tsx';
 import { Expert } from './ui/Expert.tsx';
 import { FilmPicker } from './ui/FilmPicker.tsx';
 import { Tabs } from './ui/Tabs.tsx';
+import { MaskOverlay } from './view/MaskOverlay.tsx';
+import { useMaskEditor } from './view/useMaskEditor.ts';
 import { UpdateNotice } from './ui/UpdateNotice.tsx';
 import { AlignGrid, CropOverlay } from './view/CropOverlay.tsx';
 import { PhotoView, type PhotoControls } from './view/PhotoView.tsx';
@@ -47,6 +50,7 @@ import { ConfirmDialog } from './ui/ConfirmDialog.tsx';
 import { RollBar, type Batch } from './ui/RollBar.tsx';
 import { useStrip } from './view/useStrip.ts';
 import { growInto } from './view/motion.ts';
+import type { Size } from './view/viewport.ts';
 
 const space: DisplaySpace = window.matchMedia('(color-gamut: p3)').matches ? 'display-p3' : 'srgb';
 
@@ -104,6 +108,7 @@ function makeLook(
   highlights: Highlights,
   framed: Framing,
   off = false,
+  masks?: MaskField,
 ): Look {
   // Ohne Film zählt nur die „Belichtung“, ohne Automatik und Push.
   const setup = prepare(
@@ -126,6 +131,7 @@ function makeLook(
     key: off ? 'off' : film.id,
     framing: framed,
     off,
+    masks,
     boost: {
       ev: off ? 0 : (settings.boostEv ?? autoBoost(highlights)),
       maxRaw: maxRaw * setup.exposureFactor,
@@ -554,14 +560,36 @@ function Developer(props: DeveloperProps) {
     });
   };
 
+  // ---- Masken ------------------------------------------------------------
+  // Der Abzug kennt Masken nur mit Film und nicht beim Dia, Schwarz-Weiß hat keine Druckfilter.
+  const printable = paper !== null && filmOn;
+  const bwFilm = data?.film.bw === true;
+  const masks = item.masks;
+  const setMasks = (change: (all: Mask[]) => Mask[]) => {
+    changedAt.current = performance.now();
+    onPhoto((p) => ({ masks: change(p.masks) }));
+  };
+  const maskField = useMemo(
+    () => (size && data ? buildField(masks, size, { print: printable, filter: !bwFilm }) : undefined),
+    [masks, size, data, printable, bwFilm],
+  );
+  const editor = useMaskEditor({
+    masks,
+    setMasks,
+    active: tool === 'masks',
+    framing: framed,
+    size,
+    printable,
+  });
+
   const autoEv = developed?.autoExposureEv;
   const highlights = developed?.highlights;
   const look = useMemo(
     () =>
       data && current && settings && autoEv !== undefined && highlights && rendered
-        ? makeLook(film, data, settings, autoEv, highlights, rendered, !filmOn)
+        ? makeLook(film, data, settings, autoEv, highlights, rendered, !filmOn, maskField)
         : undefined,
-    [film, data, current, settings, autoEv, highlights, rendered, filmOn],
+    [film, data, current, settings, autoEv, highlights, rendered, filmOn, maskField],
   );
 
   /** Ob der Abzug in voller Auflösung zu den Reglern passt. */
@@ -678,7 +706,19 @@ function Developer(props: DeveloperProps) {
           const itemSettings = { ...standardOf(item, stockData), ...values, exposureEv };
           return {
             id: item.id,
-            look: makeLook(item, stockData, itemSettings, autoEv, highlights, cut),
+            look: makeLook(
+              item,
+              stockData,
+              itemSettings,
+              autoEv,
+              highlights,
+              cut,
+              false,
+              buildField(masks, size, {
+                print: paperOf(item, values) !== null,
+                filter: stockData.film.bw !== true,
+              }),
+            ),
           };
         }),
       );
@@ -810,8 +850,25 @@ function Developer(props: DeveloperProps) {
     }
   };
 
-  const overlay = (toScreen: (point: Point) => Point, scale: number) => {
+  const overlay = (toScreen: (point: Point) => Point, scale: number, box: Size) => {
     if (!framed || !size) return null;
+    if (tool === 'masks') {
+      return (
+        <MaskOverlay
+          mask={editor.mask}
+          image={size}
+          framing={framed}
+          toScreen={toScreen}
+          scale={scale}
+          box={box}
+          tint={editor.tint}
+          live={editor.live}
+          ring={editor.ring}
+          onEllipse={(shape) => editor.mask && editor.change(editor.mask.id, { shape })}
+          onClose={editor.close}
+        />
+      );
+    }
     if (tool === 'crop') {
       return (
         <CropOverlay
@@ -906,6 +963,7 @@ function Developer(props: DeveloperProps) {
           aria-busy={step !== '' && !error}
           data-resolution={fullCurrent ? 'full' : shown ? 'preview' : 'none'}
           data-tool={tool ?? undefined}
+          data-paint={editor.paint ? '' : undefined}
         >
           {error && (
             <p role="alert" className="error">
@@ -934,8 +992,9 @@ function Developer(props: DeveloperProps) {
                         setMark(apply(framed.toSource, point));
                         setMeasured('');
                       }
-                    : undefined
+                    : editor.pick
                 }
+                paint={editor.paint}
                 space={space}
                 label={filmOn ? `${file.name} auf ${film.name}` : `${file.name} ohne Film`}
                 onLoaded={onLoaded}
@@ -997,6 +1056,25 @@ function Developer(props: DeveloperProps) {
               onEdit={changeEdit}
               count={props.count}
               onApplyAll={props.onApplyEdit}
+              maskPanel={{
+                masks,
+                selected: editor.selected,
+                onSelect: editor.select,
+                onAdd: editor.add,
+                onChange: editor.change,
+                onDelete: editor.remove,
+                onUndoStroke: editor.undoStroke,
+                brush: editor.brush,
+                onBrush: editor.setBrush,
+                tint: editor.tint,
+                onTint: editor.setTint,
+                printNote: !filmOn
+                  ? 'Ohne Film gibt es keinen Abzug.'
+                  : paper === null
+                    ? 'Diafilm wird ohne Abzug gescannt.'
+                    : '',
+                filterNote: bwFilm ? 'Schwarz-Weiß hat keine Druckfilter.' : '',
+              }}
               marked={mark !== undefined}
               onTarget={(lightness) => void measure(lightness)}
               message={measured}

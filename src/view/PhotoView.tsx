@@ -47,11 +47,21 @@ interface Props {
   /** Die Umrechnung zu dieser Größe, auch bevor neu gerechnet ist. */
   framing: Framing;
   /** Liegt über dem Foto: Anfasser und Marken. */
-  overlay?: (toScreen: (point: Point) => Point, scale: number) => ReactNode;
+  overlay?: (toScreen: (point: Point) => Point, scale: number, box: Size) => ReactNode;
   /** Beim Zuschneiden bleibt das ganze Bild eingepasst. */
   fixed?: boolean;
   /** Antippen wählt eine Stelle, in Koordinaten des Ausschnitts. */
   onPick?: (point: Point) => void;
+  /**
+   * Zeichnen mit einem Finger statt Verschieben, Punkte in Koordinaten des
+   * Ausschnitts. Ein zweiter Finger bricht ab und zoomt wie sonst.
+   */
+  paint?: {
+    start: (point: Point) => void;
+    move: (points: Point[]) => void;
+    end: () => void;
+    cancel: () => void;
+  };
   space: DisplaySpace;
   label: string;
   controls: Ref<PhotoControls>;
@@ -82,6 +92,8 @@ export function PhotoView(props: Props) {
   const frame = useRef(0);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const tap = useRef({ time: 0, x: 0, y: 0, moved: 0 });
+  /** Der Zeiger, der gerade zeichnet. */
+  const painting = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [neutral, setNeutral] = useState(false);
   const [zoom, setZoom] = useState({ percent: 0, fitted: true, full: false });
@@ -336,8 +348,33 @@ export function PhotoView(props: Props) {
     return () => element.removeEventListener('wheel', wheel);
   }, [zoomTo]);
 
+  /** Ein Ort der Zeichenfläche als Punkt des Ausschnitts. */
+  const framePoint = (clientX: number, clientY: number): Point | null => {
+    if (!view.current) return null;
+    const at = local(clientX, clientY);
+    const corner = origin(view.current, surface());
+    return [corner.x + at.x / view.current.scale, corner.y + at.y / view.current.scale];
+  };
+
   const down = (event: PointerEvent) => {
     if (props.fixed) return;
+    const paint = latest.current.paint;
+    if (painting.current !== null) {
+      // Ein zweiter Finger: der Strich war nur eine Berührung beim Zoomen.
+      paint?.cancel();
+      painting.current = null;
+    } else if (paint && pointers.current.size === 0 && event.button === 0) {
+      const point = framePoint(event.clientX, event.clientY);
+      if (point) {
+        stop();
+        drag.current = null;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pointers.current.set(event.pointerId, local(event.clientX, event.clientY));
+        painting.current = event.pointerId;
+        paint.start(point);
+        return;
+      }
+    }
     stop();
     drag.current = view.current ? { raw: view.current, trail: [] } : null;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -346,6 +383,16 @@ export function PhotoView(props: Props) {
   };
 
   const move = (event: PointerEvent) => {
+    if (painting.current === event.pointerId) {
+      pointers.current.set(event.pointerId, local(event.clientX, event.clientY));
+      // Bei schnellen Strichen kommen mehrere Punkte in einem Ereignis.
+      const events = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      const points = (events.length > 0 ? events : [event.nativeEvent])
+        .map((e) => framePoint(e.clientX, e.clientY))
+        .filter((point): point is Point => point !== null);
+      if (points.length > 0) latest.current.paint?.move(points);
+      return;
+    }
     const before = pointers.current.get(event.pointerId);
     if (!before || !view.current) return;
     const now = local(event.clientX, event.clientY);
@@ -394,6 +441,13 @@ export function PhotoView(props: Props) {
   };
 
   const up = (event: PointerEvent) => {
+    if (painting.current === event.pointerId) {
+      painting.current = null;
+      pointers.current.delete(event.pointerId);
+      if (event.type === 'pointerup') latest.current.paint?.end();
+      else latest.current.paint?.cancel();
+      return;
+    }
     if (!pointers.current.delete(event.pointerId)) return;
     const held = drag.current;
     if (pointers.current.size === 0 && held && !fitted.current && view.current) {
@@ -416,9 +470,7 @@ export function PhotoView(props: Props) {
     if (tap.current.moved > 8 * devicePixelRatio) return;
     const pick = latest.current.onPick;
     if (pick && view.current) {
-      const at = local(event.clientX, event.clientY);
-      const corner = origin(view.current, surface());
-      const point: Point = [corner.x + at.x / view.current.scale, corner.y + at.y / view.current.scale];
+      const point = framePoint(event.clientX, event.clientY)!;
       if (point[0] >= 0 && point[1] >= 0 && point[0] <= width && point[1] <= height) pick(point);
       return;
     }
@@ -460,6 +512,7 @@ export function PhotoView(props: Props) {
     overlay = props.overlay(
       (point) => [(point[0] - corner.x) * scale, (point[1] - corner.y) * scale],
       scale,
+      { width: placed.width * placed.css, height: placed.height * placed.css },
     );
   }
 
