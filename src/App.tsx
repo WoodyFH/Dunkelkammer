@@ -14,6 +14,7 @@ import { loadStock, type StockData } from './film/data.ts';
 import { FILMS, PAPERS, type Film } from './film/films.ts';
 import { apply, framing, NO_GEOMETRY, type Framing, type Geometry, type Point } from './film/geometry.ts';
 import { adjustPixel, NO_EDIT, type Edit } from './film/adjust.ts';
+import type { Lens } from './film/lens.ts';
 import { defaultFocus, isFocused, NO_FOCUS, type Focus, type FocusKind } from './film/focus.ts';
 import { buildField, type Mask, type MaskField } from './film/masks.ts';
 import { lightnessAt, solveExposure } from './film/meter.ts';
@@ -513,8 +514,9 @@ function Developer(props: DeveloperProps) {
         exposureEv: item.exposureEv,
         edit: item.edit,
         focus: item.focus,
+        lens: item.lens,
       },
-    [standard, chosen, film, item.exposureEv, item.edit, item.focus],
+    [standard, chosen, film, item.exposureEv, item.edit, item.focus, item.lens],
   );
 
   const info = developed?.info;
@@ -587,6 +589,7 @@ function Developer(props: DeveloperProps) {
       const rest = p.undo.slice(0, -1);
       if (step.kind === 'masks') return { undo: rest, masks: step.before };
       if (step.kind === 'focus') return { undo: rest, focus: step.before };
+      if (step.kind === 'lens') return { undo: rest, lens: step.before };
       return { undo: rest, history: p.history.length > 1 ? p.history.slice(0, -1) : p.history };
     });
 
@@ -665,6 +668,15 @@ function Developer(props: DeveloperProps) {
     onPhoto((p) => ({
       focus: { ...p.focus, ...values },
       undo: same ? p.undo : [...p.undo.slice(-49), { kind: 'focus', before: p.focus }],
+    }));
+  };
+
+  const changeLens = (values: Partial<Lens>) => {
+    changedAt.current = performance.now();
+    const same = remember(`lens-${Object.keys(values).join()}`);
+    onPhoto((p) => ({
+      lens: { ...p.lens, ...values },
+      undo: same ? p.undo : [...p.undo.slice(-49), { kind: 'lens', before: p.lens }],
     }));
   };
 
@@ -1140,6 +1152,7 @@ function Developer(props: DeveloperProps) {
               onEdit={changeEdit}
               count={props.count}
               onApplyAll={props.onApplyEdit}
+              lensPanel={{ lens: item.lens, onChange: changeLens }}
               focusPanel={{
                 focus: item.focus,
                 onChange: changeFocus,

@@ -1693,3 +1693,21 @@ button.primary .progress[data-unknown] {
   border-radius: var(--radius-m);
   min-height: var(--tap);
 }
+
+/* ---- Filter vor dem Objektiv ----------------------------------------------- */
+
+.lens-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lens-head {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.lens-families {
+  flex-wrap: wrap;
+}

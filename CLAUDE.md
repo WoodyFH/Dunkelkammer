@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 5, E3 (Licht, Farbe, Details), die Filmrolle, die Masken und der Fokus sind fertig. Als Nächstes Filter vor dem Objektiv. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, E3 (Licht, Farbe, Details), die Filmrolle, die Masken, der Fokus und die Filter vor dem Objektiv sind fertig. Als Nächstes die übrigen Punkte aus dem Auftrag (Teststreifen, Doppelbelichtung, Kornmikroskop, Rezepte, 16-Bit-TIFF). Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
 
@@ -14,8 +14,8 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3, die Filmrolle, die Masken und der Fokus.
-- Danach Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3, die Filmrolle, die Masken, der Fokus und die Filter vor dem Objektiv.
+- Danach die übrigen Punkte aus dem Auftrag.
 
 **Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.
 
@@ -53,6 +53,7 @@ src/film/data.ts           Lädt die Tabellen aus public/data/
 src/film/films.ts          Alle Filme mit Beschreibung, Papier und Push-Profilen
 src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
 src/film/adjust.ts        Licht, Farbe und Details des Fotos vor dem Film
+src/film/lens.ts          Filter vor dem Objektiv: Diffusion (Modell von spektrafilm) und Farbfilter
 src/film/focus.ts         Fokus: scharfer Bereich, Objektivunschärfe, Nachschärfen
 src/film/masks.ts         Masken: Formen, weiche Kante, Textur mit vier Werten je Pixel
 src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
@@ -149,6 +150,16 @@ tests/gpu/                 Shader gegen spektrafilm
 - Das **Nachschärfen** ist die unscharfe Maske von „Schärfe“, gewichtet mit (1 − Unschärfe), gilt also nur im scharfen Bereich.
 - Der Mittelpunkt steht in Anteilen von Breite und Höhe des ungeschnittenen Bilds, Längen in Anteilen der langen Kante. Der Bereich liegt damit auch im Ausschnitt an derselben Stelle (`sourceUv()`).
 - Der Fokus gehört zum Foto (`Photo.focus`). Er wirkt auch bei ausgeschaltetem Film. Belichtungsmesser und Lichterschätzung rechnen ihn nicht mit.
+
+## Filter vor dem Objektiv
+
+- `src/film/lens.ts`, Bereich „Filter vor dem Objektiv“ unter „Bearbeiten“. Gehört zum Foto (`Photo.lens`).
+- **Diffusion** ist spektrafilms `camera.diffusion_filter`: Vier Familien (Glimmerglass, Black Pro-Mist, Pro-Mist, CineBloom), Stärke in Filterstufen (1/8 bis 2), Größe des Hofs, Wärme des Hofs. `E = (1 − p)·E + p·(K ∗ E)` mit p aus Stärke und Familie, K je Farbkanal eine Summe aus Exponentialkernen für Kern, Hof und Schleier. `profileAt` und `scatterOf` stimmen auf 1e-9 mit Python überein (`reference/export_diffusion.py`, `tests/fixtures/diffusion.json`).
+- Die Engine rechnet K als Summe von **Gaußkernen** (11 Breiten von 6 bis 7680 µm, nichtnegativ an das Profil angepasst, `diffusionOf`). Näherung: Die Energie je Größenordnung stimmt auf rund 20 %. Kerne bis 60 µm rechnet jede Kachel selbst (Pass nach `tileExpose`, vor der Streuung im Film). Die weiten Kerne laufen einmal über das ganze Bild in 30-µm-Pixeln, mit Rand von bis zu 256 Pixeln (`diffSource`, `tileDiffuse`), damit auch Licht von außerhalb des Ausschnitts streut und die Kachelränder klein bleiben. Reihenfolge wie in spektrafilm: Lichterschätzung, Diffusion, Streuung, Halation.
+- Im Vergleich zur Referenz fehlt das Rauschen nicht, es gibt keines. Ohne Film (`filmOff`) wirkt die Diffusion nicht, der Farbfilter schon.
+- **Farbfilter** in Mired, plus ist wärmer (Wratten 81er und 85er Reihe), minus kühler (82er und 80er). Er geht als Verstärkung je Kanal in `adjustOf` ein, wirkt also vor der Tonkurve und im Belichtungsmesser. Der Lichtverlust des Filters ist ausgeglichen. Die Namen stammen aus den veröffentlichten Mired-Verschiebungen der Kodak-Wratten-Filter, die App zeigt den nächsten.
+- Rechenzeit: Diffusion kostet in der Vorschau rund 110 ms mehr, in voller Auflösung rund 1,5 s (4000 × 3000, integrierte Grafik).
+- Nicht im Kontaktbogen (wie Fokus und Bearbeitungen).
 
 ## Vergleich
 

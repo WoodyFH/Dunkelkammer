@@ -390,6 +390,8 @@ struct Tile {
   framed: u32,
   // Bit 0: Masken ändern die Belichtung des Films, Bit 1: den Abzug
   masks: u32,
+  // Diffusionsfilter: Breite und Höhe des Felds mit Rand, Verkleinerung, Rand
+  diff: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> tile: Tile;
@@ -403,6 +405,8 @@ struct Tile {
 @group(1) @binding(8) var<storage, read_write> bufE: array<vec4f>;
 // Masken in Koordinaten des ungeschnittenen Bilds: Film (EV), Abzug (EV), Gelb, Magenta
 @group(1) @binding(9) var maskTex: texture_2d<f32>;
+// Das gestreute Licht des Diffusionsfilters über das ganze Bild, grob gerechnet
+@group(1) @binding(10) var<storage, read> diffField: array<vec4f>;
 
 fn mirrorIndex(i: i32, n: i32) -> i32 {
   let period = 2 * n;
@@ -615,6 +619,36 @@ fn tileDetail(@builtin(global_invocation_id) id: vec3u) {
     sharpness += p.focusC.y * (1.0 - focusBlur(tile.origin + vec2i(id.xy)));
   }
   bufA[i] = vec4f(max(a + sharpness * (a - bufD[i].rgb) + p.detail.y * (a - bufE[i].rgb), vec3f(0.0)), 0.0);
+}
+
+// Vorlauf für den Diffusionsfilter: die Belichtung über das ganze Bild und etwas
+// darüber hinaus, damit auch Licht von außen streut.
+@compute @workgroup_size(8, 8)
+fn diffSource(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(tile.diff.xy);
+  if (any(id.xy >= size)) { return; }
+  let pad = vec2i(i32(tile.diff.w));
+  bufB[id.y * size.x + id.x] = vec4f(exposed(vec2i(id.xy) - pad), 0.0);
+}
+
+fn diffAt(at: vec2i) -> vec3f {
+  let size = vec2i(tile.diff.xy);
+  let position = (vec2f(at) + 0.5) / tile.diff.z - 0.5 + tile.diff.w;
+  let base = vec2i(floor(position));
+  let f = position - floor(position);
+  let lo = clamp(base, vec2i(0), size - 1);
+  let hi = clamp(base + 1, vec2i(0), size - 1);
+  let top = mix(diffField[lo.y * size.x + lo.x].rgb, diffField[lo.y * size.x + hi.x].rgb, f.x);
+  let bottom = mix(diffField[hi.y * size.x + lo.x].rgb, diffField[hi.y * size.x + hi.x].rgb, f.x);
+  return mix(top, bottom, f.y);
+}
+
+// Zum Licht der Kachel kommt das weit gestreute Licht des Diffusionsfilters.
+@compute @workgroup_size(8, 8)
+fn tileDiffuse(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  bufA[i] = vec4f(bufA[i].rgb + diffAt(tile.origin + vec2i(id.xy)), 0.0);
 }
 
 // Vorlauf über das ganze Bild in kleiner Auflösung, für den weiten Ausläufer

@@ -4,7 +4,7 @@ Eine Web-App, die RAW-Fotos wie analogen Film entwickelt. Belichtung, Entwicklun
 
 Ausprobieren: https://woodyfh.github.io/Dunkelkammer/
 
-Alle Filme und Papiere aus spektrafilm, nach Art geordnet, dazu sechs Schwarz-Weiß-Filme, mit Korn, Halation, fünf Reglern, Expertenmodus, Zuschneiden und Entzerren, Belichtungsmesser, Masken (Pinsel, Radial, Lasso) für Film und Abzug, Fokus mit Objektivunschärfe und Nachschärfen, Kontaktbogen und Export als JPEG. Nötig ist ein Browser mit WebGPU, also aktuelles Chrome oder Edge oder Safari ab iOS 26.
+Alle Filme und Papiere aus spektrafilm, nach Art geordnet, dazu sechs Schwarz-Weiß-Filme, mit Korn, Halation, fünf Reglern, Expertenmodus, Zuschneiden und Entzerren, Belichtungsmesser, Masken (Pinsel, Radial, Lasso) für Film und Abzug, Fokus mit Objektivunschärfe und Nachschärfen, Filter vor dem Objektiv (Diffusion, Warm und Kalt), Kontaktbogen und Export als JPEG. Nötig ist ein Browser mit WebGPU, also aktuelles Chrome oder Edge oder Safari ab iOS 26.
 
 Nach dem ersten Besuch läuft die App offline. Am iPhone legst du sie in Safari über Teilen und „Zum Home-Bildschirm“ ab.
 

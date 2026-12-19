@@ -44,6 +44,10 @@ Ein Bereich unter „Bearbeiten“ wie die anderen. Oben vier Knöpfe für die F
 
 Ein Bereich unter „Bearbeiten“, der beim Öffnen sofort wirkt. Zwei Knöpfe für Radial und Linear, drei Regler (Unschärfe, Übergang, Nachschärfen), „Fokus zurücksetzen“. Im Foto stehen der Rand des scharfen Bereichs (weiß gestrichelt mit dunkler Kontur), der Übergang als feinere Linie und die Anfasser wie bei den Masken. Der obere Punkt dreht den Bereich.
 
+## Filter vor dem Objektiv
+
+Unter „Bearbeiten“ wie Licht, Farbe und Details, ohne Werkzeug im Foto. Oben fünf Knöpfe für die Diffusion (Aus und die vier Filter) mit einer Zeile zum gewählten Filter, darunter Stärke, Größe und Wärme des Hofs. Darunter der Farbfilter als ein Regler in Mired mit dem Namen des nächsten Wratten-Filters.
+
 ## Vergleich
 
 Neben „Neutral“ unter dem Foto, nur im Bearbeiten-Reiter. Wie „Neutral“ ein Halteknopf, mit Maus, Finger und Tastatur.

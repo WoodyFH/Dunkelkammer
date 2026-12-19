@@ -8,6 +8,7 @@ import { FILMS } from './film/films.ts';
 import { NO_EDIT, type Edit } from './film/adjust.ts';
 import { NO_GEOMETRY, type Geometry } from './film/geometry.ts';
 import { NO_FOCUS, type Focus } from './film/focus.ts';
+import { NO_LENS, type Lens } from './film/lens.ts';
 import { NO_MASKS, type Mask } from './film/masks.ts';
 import type { Settings } from './film/setup.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
@@ -23,7 +24,8 @@ export interface RollLook {
 export type Step =
   | { kind: 'geometry' }
   | { kind: 'masks'; before: Mask[] }
-  | { kind: 'focus'; before: Focus };
+  | { kind: 'focus'; before: Focus }
+  | { kind: 'lens'; before: Lens };
 
 export interface Photo {
   id: number;
@@ -39,6 +41,8 @@ export interface Photo {
   masks: Mask[];
   /** Fokus: scharfer Bereich, Unschärfe außen, Nachschärfen innen. */
   focus: Focus;
+  /** Filter vor dem Objektiv: Diffusion und Farbfilter. */
+  lens: Lens;
   /** Die letzten Schritte an Ausschnitt, Masken und Fokus, der jüngste zuletzt. */
   undo: Step[];
   /** Eigene Einstellungen, sonst gelten die der Rolle. */
@@ -57,14 +61,15 @@ export const newPhoto = (file: File, id: number): Photo => ({
   edit: NO_EDIT,
   masks: NO_MASKS,
   focus: NO_FOCUS,
+  lens: NO_LENS,
   undo: [],
 });
 
 /** Alles, was das exportierte Bild bestimmt. */
 export const signature = (photo: Photo, look: RollLook) =>
-  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit, photo.masks, photo.focus]);
+  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit, photo.masks, photo.focus, photo.lens]);
 
-const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT, NO_MASKS, NO_FOCUS]);
+const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT, NO_MASKS, NO_FOCUS, NO_LENS]);
 
 /** So, wie es ist, noch nicht exportiert. Vor dem Verwerfen wird dann gefragt. */
 export const isUnsaved = (photo: Photo, shared: RollLook) =>

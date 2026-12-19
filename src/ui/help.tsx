@@ -51,6 +51,12 @@ export const HELP = {
   sharpness: 'Betont feine Kanten und Details, bevor der Film das Bild belichtet.',
   structure: 'Betont mittlere und große Kontraste und macht Oberflächen plastischer. Nach links wirkt das Bild weicher.',
   colorNoise: 'Glättet bunte Flecken im Rauschen und lässt die Helligkeit stehen.',
+  lensStrength:
+    'Wie viel Licht der Filter streut, in Filterstufen. Eine halbe Stufe ist dezent, zwei Stufen sind kräftig.',
+  lensSize: 'Wie weit der Hof um helle Stellen reicht. Das Verhältnis zum Bild bleibt wie bei einem echten Filter.',
+  lensWarmth: 'Färbt den Hof. Nach rechts wird er außen gelblich und innen kühl, nach links umgekehrt.',
+  lensMired:
+    'Ein Farbfilter vor dem Objektiv. Nach rechts wird das Licht wärmer, wie bei den Wratten-Filtern der 81er und 85er Reihe, nach links kühler, wie bei der 82er und 80er Reihe. Der Lichtverlust des Filters ist ausgeglichen.',
   focusBlur:
     'Wie stark alles außerhalb des scharfen Bereichs verschwimmt. Das ist echte Objektivunschärfe vor dem Film, helle Lichter werden zu Scheiben.',
   focusTransition: 'Wie weich der Bereich vom Scharfen ins Unscharfe übergeht. Niedrige Werte ziehen eine feste Grenze.',

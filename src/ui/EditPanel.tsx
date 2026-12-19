@@ -1,10 +1,11 @@
-import { Aperture, Contrast, Crop, Focus, Frame, Layers, Palette, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
+import { Aperture, Contrast, CircleDot, Crop, Focus, Frame, Layers, Palette, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
 import { useId, useState, type ComponentProps } from 'react';
 import type { Edit } from '../film/adjust.ts';
 import { ASPECTS, NO_GEOMETRY, type Aspect, type Geometry } from '../film/geometry.ts';
 import { TARGETS } from '../film/meter.ts';
 import { HELP, useHelp } from './help.tsx';
 import { FocusPanel } from './FocusPanel.tsx';
+import { LensPanel } from './LensPanel.tsx';
 import { MaskPanel } from './MaskPanel.tsx';
 import { Section } from './Section.tsx';
 import { Slider } from './Slider.tsx';
@@ -39,6 +40,7 @@ interface Props {
   onApplyAll: () => void;
   maskPanel: ComponentProps<typeof MaskPanel>;
   focusPanel: ComponentProps<typeof FocusPanel>;
+  lensPanel: ComponentProps<typeof LensPanel>;
 }
 
 /** Ein Regler von −100 bis 100, null ändert nichts. */
@@ -66,7 +68,7 @@ function EditSlider(props: {
   );
 }
 
-type Group = 'light' | 'color' | 'detail';
+type Group = 'light' | 'color' | 'detail' | 'lens';
 
 const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.5 } as const;
 
@@ -178,6 +180,15 @@ export function EditPanel(props: Props) {
         {field('Schärfe', 'sharpness', HELP.sharpness, true)}
         {field('Struktur', 'structure', HELP.structure)}
         {field('Farbrauschen', 'colorNoise', HELP.colorNoise, true)}
+      </Section>
+
+      <Section
+        open={group === 'lens'}
+        onToggle={() => toggle('lens')}
+        icon={<CircleDot {...icon} />}
+        label="Filter vor dem Objektiv"
+      >
+        <LensPanel {...props.lensPanel} />
       </Section>
 
       <Section

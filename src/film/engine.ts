@@ -16,6 +16,7 @@ import {
   type Kernel,
 } from './blur.ts';
 import { FilmProcessor } from './gpu.ts';
+import { diffusionOf, LOCAL_UM } from './lens.ts';
 import type { FilmSetup } from './setup.ts';
 
 /** Lichterschätzung: Stärke in Stufen und hellster Rohwert des ganzen Bilds. */
@@ -67,13 +68,17 @@ export interface Captured {
   rgb: Float32Array;
 }
 
-const TILE_FLOATS = 84;
+const TILE_FLOATS = 88;
 const BLUR_FLOATS = 12 + 10 * 4;
 const RECURSIVE_FLOATS = 24;
 /** Kantenlänge des Kachelpuffers, Kern plus Rand. */
 const BUFFER_SIDE = 1024;
 /** Passt das Bild samt Rand in so viele Zellen, wird es in einem Stück gerechnet. */
 const SINGLE_TILE_CELLS = 1536 * 1152;
+/** Das weit gestreute Licht des Diffusionsfilters wird in Pixeln dieser Größe (µm) gerechnet. */
+const DIFFUSION_PIXEL_UM = 30;
+/** Rand um das Bild für diesen Vorlauf, in Pixeln des groben Felds, höchstens. */
+const DIFFUSION_PAD = 256;
 /** Ab dieser Pixelgröße wird der weite Ausläufer der Kuppler gerechnet. */
 const TAIL_PIXEL_UM = 40;
 
@@ -93,10 +98,13 @@ const BINDINGS = [
   'read-only-storage',
   'storage',
   'texture',
+  'read-only-storage',
 ] as const;
 
 const PASSES = [
   'tileExpose',
+  'diffSource',
+  'tileDiffuse',
   'tileNeutral',
   'tileChroma',
   'tileDetail',
@@ -131,12 +139,15 @@ interface Job {
 /** Die großen Puffer, von Rechnung zu Rechnung wiederverwendet. */
 interface Buffers {
   cells: number;
+  /** Zellen des Felds für den Diffusionsfilter, 0 ohne Filter. */
+  diffCells: number;
   a: GPUBuffer;
   b: GPUBuffer;
   d: GPUBuffer;
   t: GPUBuffer;
   e: GPUBuffer;
   tail: GPUBuffer;
+  diff: GPUBuffer;
 }
 
 const programCache = new WeakMap<GPUDevice, Map<GPUShaderModule, Promise<Programs>>>();
@@ -258,6 +269,29 @@ export class FilmEngine {
     const unsharpPx = unsharpSigma * scale;
     const unsharp = [unsharpPx, unsharpPx, unsharpPx];
 
+    // ---- Diffusionsfilter vor dem Objektiv ---------------------------------
+    // Enge Kerne rechnet jede Kachel selbst, weite einmal über das ganze Bild und
+    // etwas darüber hinaus, in grober Auflösung. So bleiben die Kachelränder klein.
+    const lens = options.filmOff ? null : diffusionOf(setup.lens);
+    const used = lens?.gaussians.filter((g) => Math.max(...g.weights) > 1e-4) ?? [];
+    const near = used.filter((g) => g.sigmaUm <= LOCAL_UM);
+    const far = used.filter((g) => g.sigmaUm > LOCAL_UM);
+    const diffSteps = Math.min(
+      Math.max(0, Math.ceil(Math.log2(DIFFUSION_PIXEL_UM / pixelUm))),
+      source.mipLevelCount - 1 - level,
+    );
+    const diffLevel = level + diffSteps;
+    const coarseUm = pixelUm * 2 ** diffSteps;
+    const diffWidth = Math.max(1, (frame?.width ?? source.width) >> diffLevel);
+    const diffHeight = Math.max(1, (frame?.height ?? source.height) >> diffLevel);
+    const diffPad =
+      far.length > 0
+        ? Math.min(DIFFUSION_PAD, Math.ceil((3 * Math.max(...far.map((g) => g.sigmaUm))) / coarseUm))
+        : 0;
+    const diffFieldWidth = diffWidth + 2 * diffPad;
+    const diffFieldHeight = diffHeight + 2 * diffPad;
+    const diffCells = far.length > 0 ? diffFieldWidth * diffFieldHeight : 0;
+
     // ---- Kacheln ----------------------------------------------------------
     // Wie weit ein Filter trägt: bis 3 Sigma, rekursiv etwas weiter.
     const extent = (sigmas: number[]) =>
@@ -275,6 +309,7 @@ export class FilmEngine {
       (detail.colorNoise !== 0 ? extent(detailSigmas.chroma) : 0) +
       extent(scatterTail.at(-1)!.sigmas) +
       (halationOn ? extent(halationSigmas.map((s) => s * Math.sqrt(halo.bounces))) : 0) +
+      (near.length > 0 ? extent(near.map((g) => g.sigmaUm / pixelUm)) : 0) +
       extent(couplerCore) +
       extent(cloudBlur) +
       extent(grainBlur) +
@@ -306,8 +341,9 @@ export class FilmEngine {
       owned.push(created);
       return created;
     };
-    const { a, b, d, t, e, tail: tailBuffer } = this.reserve(
-      Math.max(size * rows, tailWidth * tailHeight),
+    const { a, b, d, t, e, tail: tailBuffer, diff: diffBuffer } = this.reserve(
+      Math.max(size * rows, tailWidth * tailHeight, diffCells),
+      diffCells,
     );
     const uniform = (data: ArrayBuffer | Float32Array<ArrayBuffer>) => {
       const created = buffer(data.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
@@ -335,7 +371,8 @@ export class FilmEngine {
       buffer(TILE_FLOATS * 4, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const mainTile = tileUniform();
     const tailTile = tileUniform();
-    const tileGroup = (tile: GPUBuffer, field: GPUBuffer) =>
+    const diffTile = tileUniform();
+    const tileGroup = (tile: GPUBuffer, field: GPUBuffer, diffField: GPUBuffer) =>
       device.createBindGroup({
         layout: this.programs.tile,
         entries: [
@@ -349,6 +386,7 @@ export class FilmEngine {
           { binding: 7, resource: { buffer: field } },
           { binding: 8, resource: { buffer: e } },
           { binding: 9, resource: maskView },
+          { binding: 10, resource: { buffer: diffField } },
         ],
       });
     const paramsGroup = device.createBindGroup({
@@ -360,8 +398,9 @@ export class FilmEngine {
     });
     // Der Vorlauf liest das Feld noch nicht und bekommt einen Platzhalter.
     const unused = buffer(16, GPUBufferUsage.STORAGE);
-    const mainGroup = tileGroup(mainTile, tailBuffer);
-    const tailGroup = tileGroup(tailTile, unused);
+    const mainGroup = tileGroup(mainTile, tailBuffer, diffBuffer);
+    const tailGroup = tileGroup(tailTile, unused, unused);
+    const diffGroup = tileGroup(diffTile, unused, unused);
 
     const pass = (name: Pass, group: GPUBindGroup, w: number, h: number): Job => ({
       pipeline: this.programs.passes[name],
@@ -516,6 +555,19 @@ export class FilmEngine {
       jobs.push(pass('tileDetail', mainGroup, size, rows));
     }
 
+    // Diffusionsfilter: ungestreutes Licht plus Summe von Gaußkernen. Die weiten
+    // Kerne liegen schon im Feld und kommen zuletzt dazu.
+    if (lens) {
+      const p = lens.scatter;
+      jobs.push(copy(a, d, [1 - p, 1 - p, 1 - p]));
+      for (const g of near) {
+        const sigma = g.sigmaUm / pixelUm;
+        jobs.push(...soften(a, d, [sigma, sigma, sigma], g.weights.map((w) => w * p), 1));
+      }
+      jobs.push(copy(d, a));
+      if (far.length > 0) jobs.push(pass('tileDiffuse', mainGroup, size, rows));
+    }
+
     // Streuung in der Emulsion: Gaußkern plus exponentieller Ausläufer.
     const tailShare = halo.scatterTailWeight;
     jobs.push(...soften(a, d, scatterCore, tailShare.map((w) => 1 - w), 0));
@@ -585,6 +637,7 @@ export class FilmEngine {
       const { masks } = options;
       // Der Abzug kennt keine Masken, wo es keinen gibt.
       ints[81] = (masks?.film ? 1 : 0) | (masks?.print && !setup.direct && !options.filmOff ? 2 : 0);
+      floats.set(far.length > 0 ? [diffFieldWidth, diffFieldHeight, 2 ** diffSteps, diffPad] : [0, 0, 1, 0], 84);
       if (frame) {
         // WGSL legt die Matrix spaltenweise ab.
         const m = frame.toSource;
@@ -600,7 +653,7 @@ export class FilmEngine {
     const upstream = JSON.stringify([
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
       setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm, setup.push,
-      setup.adjust, setup.detail, setup.focus,
+      setup.adjust, setup.detail, setup.focus, lens,
       frame, options.filmOff, options.masks?.film ? options.masks.filmKey : '',
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);
@@ -648,6 +701,31 @@ export class FilmEngine {
         const encoder = device.createCommandEncoder();
         encode(encoder, tailJobs);
         encoder.copyBufferToBuffer(a, 0, tailBuffer, 0, tailBuffer.size);
+        device.queue.submit([encoder.finish()]);
+      }
+
+      if (far.length > 0 && start === 0) {
+        fill([0, 0], diffLevel, [diffWidth, diffHeight], 0);
+        device.queue.writeBuffer(diffTile, 0, tileData);
+        const p = lens!.scatter;
+        const fieldJobs = [pass('diffSource', diffGroup, diffFieldWidth, diffFieldHeight)];
+        far.forEach((g, i) => {
+          const sigma = g.sigmaUm / coarseUm;
+          fieldJobs.push(
+            ...soften(
+              b,
+              a,
+              [sigma, sigma, sigma],
+              g.weights.map((w) => w * p),
+              i === 0 ? 0 : 1,
+              diffFieldWidth,
+              diffFieldHeight,
+            ),
+          );
+        });
+        const encoder = device.createCommandEncoder();
+        encode(encoder, fieldJobs);
+        encoder.copyBufferToBuffer(a, 0, diffBuffer, 0, diffCells * 16);
         device.queue.submit([encoder.finish()]);
       }
 
@@ -709,8 +787,13 @@ export class FilmEngine {
   }
 
   /** Die großen Puffer, neu angelegt nur, wenn mehr Platz gebraucht wird. */
-  private reserve(cells: number): Buffers {
-    if (this.buffers && this.buffers.cells >= cells) return this.buffers;
+  private reserve(cells: number, diffCells: number): Buffers {
+    if (this.buffers && this.buffers.cells >= cells && this.buffers.diffCells >= diffCells) {
+      return this.buffers;
+    }
+    // Wächst nur eines, bleibt der größere Wert des anderen erhalten.
+    cells = Math.max(cells, this.buffers?.cells ?? 0);
+    diffCells = Math.max(diffCells, this.buffers?.diffCells ?? 0);
     this.releaseBuffers();
     const create = () =>
       this.device.createBuffer({
@@ -719,12 +802,17 @@ export class FilmEngine {
       });
     this.buffers = {
       cells,
+      diffCells,
       a: create(),
       b: create(),
       d: create(),
       t: create(),
       e: create(),
       tail: create(),
+      diff: this.device.createBuffer({
+        size: Math.max(16, diffCells * 16),
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+      }),
     };
     this.held = { upstream: '', grain: '' };
     return this.buffers;
@@ -732,7 +820,7 @@ export class FilmEngine {
 
   private releaseBuffers() {
     if (!this.buffers) return;
-    const { cells: _, ...buffers } = this.buffers;
+    const { cells: _, diffCells: __, ...buffers } = this.buffers;
     for (const item of Object.values(buffers)) item.destroy();
     this.buffers = null;
   }

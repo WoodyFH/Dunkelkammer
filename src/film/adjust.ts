@@ -104,6 +104,16 @@ function gainsOf(temperature: number, tint: number): Triple {
   return gains.map((g) => g / norm) as Triple;
 }
 
+/** Der Farbfilter vor dem Objektiv, nach dem Weißabgleich und mit gleicher Helligkeit. */
+function withFilter(gains: Triple, mired: number): Triple {
+  if (mired === 0) return gains;
+  // Der Regler Temperatur verschiebt 0,6 Mired je Einheit, plus ist wärmer.
+  const filter = gainsOf(mired / 0.6, 0);
+  const mixed = gains.map((g, i) => g * filter[i]!) as Triple;
+  const norm = mixed[0] * LUMA[0] + mixed[1] * LUMA[1] + mixed[2] * LUMA[2];
+  return mixed.map((g) => g / norm) as Triple;
+}
+
 /** Die Tonkurve in Blendenstufen, Eingang und Ausgang bezogen auf Mittelgrau. */
 function curveOf(s: number, [contrast, highlights, shadows, whites]: number[], blacks: number) {
   let t = s * (1 + contrast);
@@ -146,8 +156,13 @@ function monotone(tone: [number, number, number, number], blacks: number) {
   return { tone: scaled(low), blacks: blacks * low };
 }
 
-export function adjustOf(edit: Edit): Adjust {
+/**
+ * Licht und Farbe. `filterMired` ist ein Farbfilter vor dem Objektiv: Er wirkt wie
+ * eine Verschiebung der Lichtfarbe, gleicht aber den Filterfaktor aus. Plus ist wärmer.
+ */
+export function adjustOf(edit: Edit, filterMired = 0): Adjust {
   const active =
+    filterMired !== 0 ||
     edit.contrast !== 0 ||
     edit.highlights !== 0 ||
     edit.shadows !== 0 ||
@@ -163,7 +178,7 @@ export function adjustOf(edit: Edit): Adjust {
   );
   return {
     active,
-    gains: active ? gainsOf(edit.temperature, edit.tint) : [1, 1, 1],
+    gains: active ? withFilter(gainsOf(edit.temperature, edit.tint), filterMired) : [1, 1, 1],
     tone: kept.tone,
     tone2: [kept.blacks, edit.saturation / 100, edit.vibrance / 100],
   };
