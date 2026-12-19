@@ -38,6 +38,19 @@ export const HELP = {
     'Gegen stürzende Linien. Plus zieht den oberen Rand auseinander, hohe Häuser stehen dann wieder gerade.',
   horizontal:
     'Für schräg fotografierte Fassaden. Plus zieht den rechten Rand auseinander, Minus staucht ihn.',
+  contrast:
+    'Spreizt Hell und Dunkel um das Mittelgrau. Mehr macht das Bild kräftiger, weniger flauer.',
+  highlights: 'Hellt die hellen Bildteile auf oder dunkelt sie ab, ohne die Schatten zu ändern.',
+  shadows: 'Hellt die dunklen Bildteile auf oder dunkelt sie ab, ohne die Lichter zu ändern.',
+  whites: 'Verschiebt nur die hellsten Stellen. Nach rechts leuchten sie stärker.',
+  blacks: 'Verschiebt nur die tiefsten Schatten. Nach rechts wird das Schwarz heller.',
+  temperature: 'Macht das Foto wärmer und gelblicher oder kühler und bläulicher, wie ein anderer Weißabgleich.',
+  tone: 'Verschiebt zwischen Grün und Magenta. Damit gleichst du einen Farbstich aus.',
+  colorSaturation: 'Wie kräftig alle Farben sind. Ganz links bleibt Grau übrig.',
+  vibrance: 'Hebt vor allem blasse Farben, schon satte ändern sich kaum. Haut bleibt natürlicher als mit Sättigung.',
+  sharpness: 'Betont feine Kanten und Details, bevor der Film das Bild belichtet.',
+  structure: 'Betont mittlere und große Kontraste und macht Oberflächen plastischer. Nach links wirkt das Bild weicher.',
+  colorNoise: 'Glättet bunte Flecken im Rauschen und lässt die Helligkeit stehen.',
   sharpen: 'Nachschärfen beim Scannen. Höhere Werte betonen Kanten und auch das Korn.',
 };
 

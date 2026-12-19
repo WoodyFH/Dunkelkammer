@@ -11,7 +11,7 @@ const M16: Matrix = [
 ];
 
 /** Acht 3×3-Matrizen (je 12 Floats) und zehn vec4. */
-const PARAM_FLOATS = 8 * 12 + 10 * 4;
+const PARAM_FLOATS = 8 * 12 + 14 * 4;
 
 interface Programs {
   layout: TableLayout;
@@ -127,6 +127,10 @@ export class FilmProcessor {
     vector(setup.gamma);
     vector(...setup.preflash);
     matrix(setup.neutral);
+    vector(...setup.adjust.gains, 0);
+    vector(...setup.adjust.tone);
+    vector(...setup.adjust.tone2, setup.adjust.active ? 1 : 0);
+    vector(setup.detail.sharpness * 1.5, setup.detail.structure, setup.detail.colorNoise, 0);
     this.device.queue.writeBuffer(this.params, 0, params);
   }
 

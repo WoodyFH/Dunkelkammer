@@ -729,6 +729,44 @@ test('Am Handy bleibt beim Scrollen ein Streifen der Bildmitte stehen', async ({
   await expect(page.locator('.stage')).not.toHaveAttribute('data-scrolled', 'true');
 });
 
+test('Bearbeiten: Licht, Farbe und Details ändern das Bild und lassen sich zurücksetzen', async ({ page }) => {
+  await page.goto('/');
+  await openDng(page, 800, 600);
+  await ready(page);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  const field = async (n: number) => (await screenColors(page, [FIELDS[n]!]))[0]!;
+  const spread = (c: number[]) => Math.max(...c) - Math.min(...c);
+
+  // Gruppen sind zu, bis man sie öffnet.
+  await expect(slider(page, 'Sättigung')).toHaveCount(0);
+  const red = await field(1);
+  await page.getByRole('button', { name: 'Farbe', exact: true }).click();
+  await slider(page, 'Sättigung').fill('-100');
+  await expect.poll(async () => spread(await field(1))).toBeLessThan(spread(red) / 4);
+  await reset(page, 'Sättigung').click();
+  await expect.poll(async () => Math.abs(spread(await field(1)) - spread(red))).toBeLessThan(4);
+
+  // Wärme macht das Grau rötlicher als bläulich.
+  await slider(page, 'Temperatur').fill('80');
+  await expect.poll(async () => (await field(0))[0]! - (await field(0))[2]!).toBeGreaterThan(8);
+  await reset(page, 'Temperatur').click();
+
+  // Licht: Kontrast lässt Mittelgrau stehen und hellt, was darüber liegt, auf.
+  await page.getByRole('button', { name: 'Licht', exact: true }).click();
+  await expect(slider(page, 'Sättigung')).toHaveCount(0);
+  const middle = (await field(0))[1]!;
+  const green = (await field(2))[1]!;
+  await slider(page, 'Kontrast').fill('100');
+  await expect.poll(async () => (await field(2))[1]!).toBeGreaterThan(green + 5);
+  expect(Math.abs((await field(0))[1]! - middle)).toBeLessThan(4);
+
+  // Details sind erreichbar.
+  await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await slider(page, 'Schärfe').fill('50');
+  await expect(slider(page, 'Schärfe')).toHaveValue('50');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
 test('Manifest für den Home-Bildschirm', async ({ page }) => {
   await page.goto('/');
   const manifest = await page.evaluate(async () => {

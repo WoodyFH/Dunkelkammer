@@ -3,6 +3,7 @@
  * fertigen Bild eine bestimmte Helligkeit bekommt. Gerechnet wird durch das
  * Filmmodell selbst, ohne Korn und Halation.
  */
+import { adjustPixel } from './adjust.ts';
 import { developPixel } from './model.ts';
 import type { FilmSetup } from './setup.ts';
 
@@ -21,7 +22,7 @@ const decode = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) 
 export function lightnessAt(setup: FilmSetup, rgb: [number, number, number], off: boolean): number {
   let linear: number[];
   if (off) {
-    const exposed = rgb.map((v) => v * setup.exposureFactor);
+    const exposed = adjustPixel(setup.adjust, rgb).map((v) => v * setup.exposureFactor);
     linear = setup.neutral.map((row) =>
       Math.min(1, Math.max(0, row[0] * exposed[0]! + row[1] * exposed[1]! + row[2] * exposed[2]!)),
     );

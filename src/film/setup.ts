@@ -4,6 +4,7 @@
  * und wird nach jeder Änderung neu gerechnet.
  */
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
+import { adjustOf, detailOf, NO_EDIT, type Adjust, type Detail, type Edit } from './adjust.ts';
 import { camConditions, type CamConditions } from './cam16.ts';
 import type { FilmData, HalationPreset, Matrix, OutputData, StockData } from './data.ts';
 import { developSimple, filmRaw, WAVELENGTHS } from './model.ts';
@@ -47,6 +48,8 @@ export interface Settings {
   boostEv?: number;
   /** Nur Schwarz-Weiß: Steilheit des Abzugs, 1 = wie der Printfilm. */
   grade: number;
+  /** Licht, Farbe und Details des Fotos vor dem Film. */
+  edit: Edit;
 }
 
 export const HALATION_AT: Record<HalationPreset, number> = { strong: 0, weak: 50, no: 100 };
@@ -67,6 +70,7 @@ export const NEUTRAL_SETTINGS: Settings = {
   halationSize: 1,
   sharpen: 1,
   grade: 1,
+  edit: NO_EDIT,
 };
 
 /** Startwerte eines Films, mit der Lichtschutzschicht aus seinem Profil. */
@@ -147,6 +151,10 @@ export interface FilmSetup {
   unsharpAmount: number;
   /** Arbeitsfarbraum zur Ausgabe, für die Ansicht ohne Film. */
   neutral: Matrix;
+  /** Licht und Farbe, gerechnet je Pixel vor dem Film. */
+  adjust: Adjust;
+  /** Schärfe, Struktur und Farbrauschen, gerechnet über Nachbarn. */
+  detail: Detail;
   /** Eine Silberschicht, das Korn ist in allen Kanälen dasselbe. */
   bw: boolean;
   /** Push-Stufe, sie wählt bei manchen Filmen die Kurven. */
@@ -323,6 +331,8 @@ export function prepare(
     gamma: options.pushProfile || development ? 1 : pushGamma(settings.pushStops),
     bw,
     push: settings.pushStops,
+    adjust: adjustOf(settings.edit),
+    detail: detailOf(settings.edit),
     neutral: [0, 1, 2].map((r) => FROM_REC2020[space].slice(r * 3, r * 3 + 3)) as Matrix,
     direct,
     filmLog: film.logExposure,

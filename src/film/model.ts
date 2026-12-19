@@ -4,6 +4,7 @@
  * Bilder im Shader (shader.ts). Diese Fassung liefert die Konstanten und dient
  * als Vergleich in den Tests. Ohne Korn, Streuung, Halation und Glare.
  */
+import { adjustPixel } from './adjust.ts';
 import { encodeSrgb } from '../color/spaces.ts';
 import { multiply, ucsToXyz, xyzToUcs } from './cam16.ts';
 import type { FilmSetup } from './setup.ts';
@@ -153,7 +154,7 @@ function compressGamut(setup: FilmSetup, rgb: Triple): Triple {
 }
 
 export function developPixel(setup: FilmSetup, r: number, g: number, b: number): Taps {
-  const raw = filmRaw(setup, r, g, b);
+  const raw = filmRaw(setup, ...adjustPixel(setup.adjust, [r, g, b]));
   const logFilm = raw.map((v) => log10Safe(v * setup.exposureFactor)) as Triple;
   const cmyFilm = developFilm(setup, logFilm);
   if (setup.direct) {

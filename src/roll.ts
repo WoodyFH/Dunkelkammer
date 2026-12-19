@@ -5,6 +5,7 @@
  * Auflösung liegt immer nur das gezeigte im Speicher.
  */
 import { FILMS } from './film/films.ts';
+import { NO_EDIT, type Edit } from './film/adjust.ts';
 import { NO_GEOMETRY, type Geometry } from './film/geometry.ts';
 import type { Settings } from './film/setup.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
@@ -24,6 +25,8 @@ export interface Photo {
   /** Ausschnitt mit den Schritten zum Zurücknehmen. */
   history: Geometry[];
   exposureEv: number;
+  /** Licht, Farbe und Details dieses Bildes. */
+  edit: Edit;
   /** Eigene Einstellungen, sonst gelten die der Rolle. */
   own?: RollLook;
   /** Stand beim letzten Export. */
@@ -37,13 +40,14 @@ export const newPhoto = (file: File, id: number): Photo => ({
   file,
   history: [NO_GEOMETRY],
   exposureEv: 0,
+  edit: NO_EDIT,
 });
 
 /** Alles, was das exportierte Bild bestimmt. */
 export const signature = (photo: Photo, look: RollLook) =>
-  JSON.stringify([look, photo.history.at(-1), photo.exposureEv]);
+  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit]);
 
-const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0]);
+const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT]);
 
 /** So, wie es ist, noch nicht exportiert. Vor dem Verwerfen wird dann gefragt. */
 export const isUnsaved = (photo: Photo, shared: RollLook) =>

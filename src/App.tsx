@@ -13,6 +13,7 @@ import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
 import { FILMS, PAPERS, type Film } from './film/films.ts';
 import { apply, framing, NO_GEOMETRY, type Framing, type Geometry, type Point } from './film/geometry.ts';
+import { adjustPixel, type Edit } from './film/adjust.ts';
 import { lightnessAt, solveExposure } from './film/meter.ts';
 import type { Highlights } from './film/highlights.ts';
 import { filmRaw } from './film/model.ts';
@@ -115,7 +116,10 @@ function makeLook(
   let maxRaw = 0;
   const s = highlights.samples;
   for (let i = 0; i < s.length; i += 3) {
-    maxRaw = Math.max(maxRaw, ...filmRaw(setup, s[i]!, s[i + 1]!, s[i + 2]!));
+    maxRaw = Math.max(
+      maxRaw,
+      ...filmRaw(setup, ...adjustPixel(setup.adjust, [s[i]!, s[i + 1]!, s[i + 2]!])),
+    );
   }
   return {
     setup,
@@ -305,6 +309,7 @@ export function App() {
           onAdd={() => pick(true)}
           count={photos.length}
           onOwn={(own) => update(photo.id, () => ({ own: own ? shared : undefined }))}
+          onApplyEdit={() => setPhotos((all) => all.map((p) => ({ ...p, edit: photo.edit })))}
           roll={roll}
           batch={batch !== null && batch.queue[0] === photo.id && !paused}
           onBatchResult={batchResult}
@@ -407,6 +412,8 @@ interface DeveloperProps {
   /** Zahl der Fotos in der Rolle. */
   count: number;
   onOwn: (own: boolean) => void;
+  /** Licht, Farbe und Details dieses Fotos auf alle übertragen. */
+  onApplyEdit: () => void;
   roll: ReactNode;
   /** Von selbst exportieren und das Ergebnis melden. */
   batch: boolean;
@@ -491,8 +498,9 @@ function Developer(props: DeveloperProps) {
   const standard = useMemo(() => data && standardOf(film, data), [data, film]);
   // Belichtet wird jedes Bild für sich, alles andere gilt für die Rolle.
   const settings = useMemo(
-    () => standard && { ...standard, ...chosen[film.id], exposureEv: item.exposureEv },
-    [standard, chosen, film, item.exposureEv],
+    () =>
+      standard && { ...standard, ...chosen[film.id], exposureEv: item.exposureEv, edit: item.edit },
+    [standard, chosen, film, item.exposureEv, item.edit],
   );
 
   const info = developed?.info;
@@ -571,6 +579,11 @@ function Developer(props: DeveloperProps) {
     if (exposureEv !== undefined) onPhoto(() => ({ exposureEv }));
     if (Object.keys(rest).length === 0) return;
     onLook((l) => ({ ...l, chosen: { ...l.chosen, [film.id]: { ...l.chosen[film.id], ...rest } } }));
+  };
+
+  const changeEdit = (values: Partial<Edit>) => {
+    changedAt.current = performance.now();
+    onPhoto((p) => ({ edit: { ...p.edit, ...values } }));
   };
 
   const chooseFilm = (id: string) => {
@@ -980,6 +993,10 @@ function Developer(props: DeveloperProps) {
               onFilmOn={setFilmOn}
               exposureEv={settings.exposureEv}
               onExposure={(exposureEv) => change({ exposureEv })}
+              edit={item.edit}
+              onEdit={changeEdit}
+              count={props.count}
+              onApplyAll={props.onApplyEdit}
               marked={mark !== undefined}
               onTarget={(lightness) => void measure(lightness)}
               message={measured}

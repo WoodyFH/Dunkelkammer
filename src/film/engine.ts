@@ -75,6 +75,11 @@ const SINGLE_TILE_CELLS = 1536 * 1152;
 /** Ab dieser Pixelgröße wird der weite Ausläufer der Kuppler gerechnet. */
 const TAIL_PIXEL_UM = 40;
 
+/** Radien für Schärfe, Struktur und Farbrauschen, in µm auf dem Film (35 mm). */
+const SHARP_UM = 9;
+const STRUCTURE_UM = 280;
+const CHROMA_UM = 22;
+
 const BINDINGS = [
   'uniform',
   'storage',
@@ -90,6 +95,8 @@ const BINDINGS = [
 const PASSES = [
   'tileExpose',
   'tileNeutral',
+  'tileChroma',
+  'tileDetail',
   'tailSource',
   'tileDevelopLog',
   'tileDevelopFinal',
@@ -252,7 +259,16 @@ export class FilmEngine {
     // Wie weit ein Filter trägt: bis 3 Sigma, rekursiv etwas weiter.
     const extent = (sigmas: number[]) =>
       Math.max(...sigmas.map((s) => Math.ceil((s >= RECURSIVE_FROM ? 5 : 3) * s + 0.5)));
+    const { detail } = setup;
+    const detailSigmas = {
+      sharp: px([SHARP_UM, SHARP_UM, SHARP_UM]),
+      structure: px([STRUCTURE_UM, STRUCTURE_UM, STRUCTURE_UM]),
+      chroma: px([CHROMA_UM, CHROMA_UM, CHROMA_UM]),
+    };
     const reach =
+      (detail.sharpness !== 0 ? extent(detailSigmas.sharp) : 0) +
+      (detail.structure !== 0 ? extent(detailSigmas.structure) : 0) +
+      (detail.colorNoise !== 0 ? extent(detailSigmas.chroma) : 0) +
       extent(scatterTail.at(-1)!.sigmas) +
       (halationOn ? extent(halationSigmas.map((s) => s * Math.sqrt(halo.bounces))) : 0) +
       extent(couplerCore) +
@@ -475,6 +491,17 @@ export class FilmEngine {
     // ---- Ablauf je Kachel -------------------------------------------------
     const jobs: Job[] = [pass('tileExpose', mainGroup, size, rows)];
 
+    // Details am Foto, noch vor dem Film: erst das Farbrauschen, dann Schärfe
+    // und Struktur als unscharfe Maske.
+    if (detail.colorNoise !== 0) {
+      jobs.push(...soften(a, d, detailSigmas.chroma), pass('tileChroma', mainGroup, size, rows));
+    }
+    if (detail.sharpness !== 0 || detail.structure !== 0) {
+      if (detail.sharpness !== 0) jobs.push(...soften(a, d, detailSigmas.sharp));
+      if (detail.structure !== 0) jobs.push(...soften(a, e, detailSigmas.structure));
+      jobs.push(pass('tileDetail', mainGroup, size, rows));
+    }
+
     // Streuung in der Emulsion: Gaußkern plus exponentieller Ausläufer.
     const tailShare = halo.scatterTailWeight;
     jobs.push(...soften(a, d, scatterCore, tailShare.map((w) => 1 - w), 0));
@@ -556,6 +583,7 @@ export class FilmEngine {
     const upstream = JSON.stringify([
       id, level, size, rows, margin, steps, film.stock, setup.exposureFactor, setup.gamma,
       setup.halation, boost, setup.couplerMatrix, sourcePixelUm, fullPixelUm, setup.push,
+      setup.adjust, setup.detail,
       frame, options.filmOff,
     ]);
     const grainKey = JSON.stringify([upstream, setup.grainSize, grainOn, options.seed ?? 1]);

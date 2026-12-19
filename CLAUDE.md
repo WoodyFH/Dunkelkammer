@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 5, E2 und die Bewegungen (siehe DESIGN.md). Nächstes Paket ist E3. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, E3 (Licht, Farbe, Details) und die Filmrolle sind fertig. Als Nächstes Masken, dann Fokus-Effekt. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
 
@@ -14,8 +14,7 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2 und die Filmrolle.
-- **E3 übriger Bearbeitungsmodus:** Licht, Farbe, Details.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3 und die Filmrolle.
 - Danach Masken (Pinsel, Ellipse, Lasso, weiche Kante, bei Diafilm nur Filmbelichtung), **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
 
 **Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.

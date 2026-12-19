@@ -86,6 +86,12 @@ struct Params {
   preflash: vec4f,
   // Arbeitsfarbraum zur Ausgabe, für die Ansicht ohne Film
   neutral: mat3x3f,
+  // Weißabgleich, dann Kontrast, Lichter, Tiefen, Weiß, dann Schwarz,
+  // Sättigung, Dynamik und ein Schalter, zuletzt Schärfe, Struktur, Farbrauschen
+  gains: vec4f,
+  tone: vec4f,
+  tone2: vec4f,
+  detail: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -134,6 +140,32 @@ fn lookupTc(tc: vec2f) -> vec3f {
     }
   }
   return out / sum;
+}
+
+fn smooth3(a: f32, b: f32, x: f32) -> f32 {
+  let t = clamp((x - a) / (b - a), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+const LUMA = vec3f(0.2627, 0.678, 0.0593);
+
+// Licht und Farbe des Fotos, vor dem Film. Null ändert nichts.
+fn adjustPixel(input: vec3f) -> vec3f {
+  if (p.tone2.w < 0.5) { return input; }
+  let balanced = max(input * p.gains.rgb, vec3f(0.0));
+  let y = max(dot(balanced, LUMA), 1e-6);
+  let s = log2(y / 0.184);
+  var t = s * (1.0 + p.tone.x);
+  t += p.tone.y * 1.5 * smooth3(-0.5, 2.5, s);
+  t += p.tone.z * 1.5 * (1.0 - smooth3(-3.5, 0.5, s));
+  t += p.tone.w * smooth3(1.0, 3.5, s);
+  t += p.tone2.x * (1.0 - smooth3(-6.0, -2.5, s));
+  let toned = balanced * (0.184 * exp2(t) / y);
+  let level = dot(toned, LUMA);
+  let m = toned - vec3f(level);
+  let chroma = min(1.0, 2.0 * length(m) / max(level, 1e-6));
+  let k = max(0.0, 1.0 + p.tone2.y + p.tone2.z * (1.0 - chroma));
+  return max(vec3f(level) + m * k, vec3f(0.0));
 }
 
 fn filmRaw(rgb: vec3f) -> vec3f {
@@ -299,7 +331,7 @@ struct Taps {
 
 fn developPixel(rgb: vec3f) -> Taps {
   var out: Taps;
-  out.logFilm = log10Safe(filmRaw(rgb) * p.film.x);
+  out.logFilm = log10Safe(filmRaw(adjustPixel(rgb)) * p.film.x);
   out.cmyFilm = densityAfterCouplers(out.logFilm - couplerCorrection(out.logFilm));
   var scanned = out.cmyFilm;
   if (p.print.w < 0.5) {
@@ -411,7 +443,7 @@ fn picture(at: vec2i) -> vec3f {
 }
 
 fn exposed(at: vec2i) -> vec3f {
-  return boost(filmRaw(picture(at)) * p.film.x);
+  return boost(filmRaw(adjustPixel(picture(at))) * p.film.x);
 }
 
 @compute @workgroup_size(8, 8)
@@ -425,7 +457,7 @@ fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
 fn tileNeutral(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
   let at = tile.origin + vec2i(id.xy);
-  let rgb = clamp(p.neutral * (picture(at) * p.film.x), vec3f(0.0), vec3f(1.0));
+  let rgb = clamp(p.neutral * (adjustPixel(picture(at)) * p.film.x), vec3f(0.0), vec3f(1.0));
   bufT[id.y * tile.size + id.x] = vec4f(rgb, 1.0);
   let inner = id.xy - vec2u(tile.margin);
   if (all(id.xy >= vec2u(tile.margin))
@@ -433,6 +465,26 @@ fn tileNeutral(@builtin(global_invocation_id) id: vec3u) {
     && all(at < vec2i(tile.image))) {
     textureStore(developed, at, vec4f(rgb, 1.0));
   }
+}
+
+// Farbrauschen: Die Farbe wird weichgezeichnet, die Helligkeit bleibt.
+@compute @workgroup_size(8, 8)
+fn tileChroma(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  let a = bufA[i].rgb;
+  let blurred = bufD[i].rgb;
+  let color = mix(a - vec3f(dot(a, LUMA)), blurred - vec3f(dot(blurred, LUMA)), p.detail.z);
+  bufA[i] = vec4f(max(vec3f(dot(a, LUMA)) + color, vec3f(0.0)), 0.0);
+}
+
+// Schärfe (kleiner Radius) und Struktur (großer Radius) als unscharfe Maske.
+@compute @workgroup_size(8, 8)
+fn tileDetail(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
+  let i = id.y * tile.size + id.x;
+  let a = bufA[i].rgb;
+  bufA[i] = vec4f(max(a + p.detail.x * (a - bufD[i].rgb) + p.detail.y * (a - bufE[i].rgb), vec3f(0.0)), 0.0);
 }
 
 // Vorlauf über das ganze Bild in kleiner Auflösung, für den weiten Ausläufer

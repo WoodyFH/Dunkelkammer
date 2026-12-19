@@ -1,5 +1,6 @@
-import { Crop, Frame, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
-import { useId } from 'react';
+import { Contrast, Crop, Focus, Frame, Palette, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
+import { useId, useState } from 'react';
+import type { Edit } from '../film/adjust.ts';
 import { ASPECTS, NO_GEOMETRY, type Aspect, type Geometry } from '../film/geometry.ts';
 import { TARGETS } from '../film/meter.ts';
 import { HELP, useHelp } from './help.tsx';
@@ -29,7 +30,39 @@ interface Props {
   onTarget: (lightness: number) => void;
   /** Ergebnis der letzten Messung. */
   message: string;
+  edit: Edit;
+  onEdit: (change: Partial<Edit>) => void;
+  /** Zahl der Fotos in der Rolle. */
+  count: number;
+  onApplyAll: () => void;
 }
+
+/** Ein Regler von −100 bis 100, null ändert nichts. */
+function EditSlider(props: {
+  label: string;
+  field: keyof Edit;
+  edit: Edit;
+  onEdit: (change: Partial<Edit>) => void;
+  help: string;
+  /** Nur nach rechts, etwa bei der Schärfe. */
+  positive?: boolean;
+}) {
+  const { label, field, edit, onEdit, help, positive } = props;
+  return (
+    <Slider
+      label={label}
+      min={positive ? 0 : -100}
+      max={100}
+      step={1}
+      value={edit[field]}
+      standard={0}
+      onChange={(value) => onEdit({ [field]: value })}
+      help={help}
+    />
+  );
+}
+
+type Group = 'light' | 'color' | 'detail';
 
 const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.5 } as const;
 
@@ -38,6 +71,11 @@ export function EditPanel(props: Props) {
   const { geometry, onGeometry, tool, onTool } = props;
   const id = useId();
   const aspect = useHelp('Seitenverhältnis', HELP.aspect);
+  const [group, setGroup] = useState<Group | null>(null);
+  const toggle = (next: Group) => setGroup(group === next ? null : next);
+  const field = (label: string, key: keyof Edit, help: string, positive = false) => (
+    <EditSlider label={label} field={key} edit={props.edit} onEdit={props.onEdit} help={help} positive={positive} />
+  );
   const meter = tool === 'meter';
   const crop = tool === 'crop';
   const align = tool === 'align';
@@ -100,6 +138,42 @@ export function EditPanel(props: Props) {
             {props.message}
           </p>
         </div>
+      </Section>
+
+      <Section
+        open={group === 'light'}
+        onToggle={() => toggle('light')}
+        icon={<Contrast {...icon} />}
+        label="Licht"
+      >
+        {field('Kontrast', 'contrast', HELP.contrast)}
+        {field('Lichter', 'highlights', HELP.highlights)}
+        {field('Tiefen', 'shadows', HELP.shadows)}
+        {field('Weiß', 'whites', HELP.whites)}
+        {field('Schwarz', 'blacks', HELP.blacks)}
+      </Section>
+
+      <Section
+        open={group === 'color'}
+        onToggle={() => toggle('color')}
+        icon={<Palette {...icon} />}
+        label="Farbe"
+      >
+        {field('Temperatur', 'temperature', HELP.temperature)}
+        {field('Tönung', 'tint', HELP.tone)}
+        {field('Sättigung', 'saturation', HELP.colorSaturation)}
+        {field('Dynamik', 'vibrance', HELP.vibrance)}
+      </Section>
+
+      <Section
+        open={group === 'detail'}
+        onToggle={() => toggle('detail')}
+        icon={<Focus {...icon} />}
+        label="Details"
+      >
+        {field('Schärfe', 'sharpness', HELP.sharpness, true)}
+        {field('Struktur', 'structure', HELP.structure)}
+        {field('Farbrauschen', 'colorNoise', HELP.colorNoise, true)}
       </Section>
 
       <Section
@@ -199,6 +273,12 @@ export function EditPanel(props: Props) {
             )}
           </div>
       </Section>
+
+      {props.count > 1 && (
+        <button type="button" onClick={props.onApplyAll}>
+          Licht, Farbe und Details auf alle Fotos übertragen
+        </button>
+      )}
 
       <div className="row">
         <button type="button" disabled={!props.onUndo} onClick={() => props.onUndo?.()}>
