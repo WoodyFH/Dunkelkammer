@@ -85,7 +85,8 @@ function requestDevice(): Promise<GPUDevice> {
 }
 
 /** 'film' ist der Abzug, 'neutral' die RAW-Entwicklung ohne Film. */
-export type Show = 'film' | 'neutral';
+/** 'before' ist der Abzug ohne die Bearbeitungen aus dem Bearbeiten-Reiter. */
+export type Show = 'film' | 'neutral' | 'before';
 
 export interface Picture {
   image: LinearImage;
@@ -129,6 +130,8 @@ export interface RendererEvents {
   onError: (message: string) => void;
   /** Fortschritt der Rechnung in voller Auflösung. */
   onProgress?: (done: number) => void;
+  /** Der Vergleich ohne Bearbeitung ist fertig gerechnet. */
+  onBefore?: () => void;
 }
 
 interface Layer {
@@ -155,6 +158,11 @@ export class Renderer {
   private input: Layer | null = null;
   private preview: Layer | null = null;
   private full: Layer | null = null;
+  /** Vorschau ohne die Bearbeitungen, nur gerechnet, solange der Vergleich gehalten wird. */
+  private before: Layer | null = null;
+  private beforeLook: Look | null = null;
+  private wantBefore = false;
+  private beforeDone: Look | null = null;
   /** Der alte Abzug, während der neue eingeblendet wird. */
   private fade: { from: Layer; start: number } | null = null;
 
@@ -214,6 +222,7 @@ export class Renderer {
     // Die Abzüge liegen schon im Ausgabefarbraum, nur das Neutrale wird gewandelt.
     this.toDisplay = {
       film: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      before: [1, 0, 0, 0, 1, 0, 0, 0, 1],
       neutral: [...FROM_REC2020[space]],
     };
   }
@@ -242,6 +251,17 @@ export class Renderer {
     this.version++;
     this.abort?.abort();
     this.start();
+  }
+
+  /** Das Aussehen ohne Bearbeitung. Gerechnet wird erst, wenn es gebraucht wird. */
+  setBefore(look: Look | null) {
+    this.beforeLook = look;
+    if (this.wantBefore) this.start();
+  }
+
+  setWantBefore(want: boolean) {
+    this.wantBefore = want;
+    if (want) this.start();
   }
 
   setWantFull(want: boolean) {
@@ -291,7 +311,13 @@ export class Renderer {
       const fullPixelUm = setup.longUm / Math.max(this.fullSize.width, this.fullSize.height);
 
       const stale = this.previewVersion !== version;
-      if (!stale && !(this.wantFull && this.complete && this.fullVersion !== version)) return;
+      if (!stale && !(this.wantFull && this.complete && this.fullVersion !== version)) {
+        if (this.wantBefore && this.beforeLook && this.beforeDone !== this.beforeLook) {
+          await this.developBefore();
+          continue;
+        }
+        return;
+      }
 
       this.events.onBusy(stale ? 'preview' : 'full');
       const start = performance.now();
@@ -349,6 +375,49 @@ export class Renderer {
       if (this.destroyed) return;
       this.events.onRendered(stale ? 'preview' : 'full', performance.now() - start, look);
     }
+  }
+
+  /** Die Vorschau mit Film, aber ohne die Bearbeitungen. */
+  private async developBefore() {
+    const look = this.beforeLook!;
+    const source = this.input!.texture;
+    const { setup, boost } = look;
+    if (this.engine) this.engine.update(setup);
+    else this.engine = await FilmEngine.create(this.device, setup);
+    const frame = this.frameOf(look, source);
+    const level = previewLevel(frame ?? source);
+    const layer = this.target(this.before, frame ?? source, level);
+    const abort = new AbortController();
+    this.abort = abort;
+    try {
+      await this.checked(() =>
+        this.engine!.render({
+          source,
+          level,
+          sourcePixelUm: setup.longUm / Math.max(source.width, source.height),
+          fullPixelUm: setup.longUm / Math.max(this.fullSize.width, this.fullSize.height),
+          target: layer.texture,
+          boost,
+          frame,
+          grain: true,
+          glare: true,
+          signal: abort.signal,
+        }),
+      );
+    } catch (error) {
+      if (layer !== this.before) this.release(layer);
+      // Neue Werte haben die Rechnung abgebrochen, die Schleife beginnt von vorn.
+      if (abort.signal.aborted) return;
+      throw error;
+    }
+    buildMips(this.device, layer.texture);
+    await this.device.queue.onSubmittedWorkDone();
+    layer.framing = look.framing;
+    layer.key = look.key;
+    if (this.before !== layer) this.release(this.before);
+    this.before = layer;
+    this.beforeDone = look;
+    if (!this.destroyed) this.events.onBefore?.();
   }
 
   /** Dasselbe Bild klein auf mehreren Filmen. */
@@ -438,7 +507,10 @@ export class Renderer {
     // Der alte Abzug der Vorschau bleibt sichtbar, bis der neue gerechnet ist.
     this.release(this.input);
     this.release(this.full);
+    this.release(this.before);
     this.release(this.fade?.from ?? null);
+    this.before = null;
+    this.beforeDone = null;
     this.input = this.full = null;
     this.fade = null;
     this.previewVersion = this.fullVersion = -1;
@@ -594,7 +666,7 @@ export class Renderer {
     // Liegt die volle Auflösung vor, zeigt sie jede Zoomstufe, mit demselben
     // Korn wie im Export.
     const film = this.fullReady ? this.full : this.preview;
-    const layer = show === 'neutral' ? this.input : film;
+    const layer = show === 'neutral' ? this.input : show === 'before' ? (this.before ?? film) : film;
     if (!layer) return false;
 
     // Der Stapel von unten nach oben, je mit seiner Deckkraft.
@@ -682,8 +754,9 @@ export class Renderer {
       this.release(this.input);
       this.release(this.preview);
       this.release(this.full);
+      this.release(this.before);
       this.release(this.fade?.from ?? null);
-      this.input = this.preview = this.full = null;
+      this.input = this.preview = this.full = this.before = null;
       this.fade = null;
       this.engine?.destroy();
       this.engine = null;

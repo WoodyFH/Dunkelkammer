@@ -5,6 +5,7 @@
  */
 import { FROM_REC2020, type DisplaySpace } from '../color/spaces.ts';
 import { adjustOf, detailOf, NO_EDIT, type Adjust, type Detail, type Edit } from './adjust.ts';
+import { focusOf, NO_FOCUS, type Focus, type FocusSetup } from './focus.ts';
 import { camConditions, type CamConditions } from './cam16.ts';
 import type { FilmData, HalationPreset, Matrix, OutputData, StockData } from './data.ts';
 import { developSimple, filmRaw, WAVELENGTHS } from './model.ts';
@@ -50,6 +51,8 @@ export interface Settings {
   grade: number;
   /** Licht, Farbe und Details des Fotos vor dem Film. */
   edit: Edit;
+  /** Fokus: scharfer Bereich, Unschärfe außen, Nachschärfen innen. */
+  focus: Focus;
 }
 
 export const HALATION_AT: Record<HalationPreset, number> = { strong: 0, weak: 50, no: 100 };
@@ -71,6 +74,7 @@ export const NEUTRAL_SETTINGS: Settings = {
   sharpen: 1,
   grade: 1,
   edit: NO_EDIT,
+  focus: NO_FOCUS,
 };
 
 /** Startwerte eines Films, mit der Lichtschutzschicht aus seinem Profil. */
@@ -163,6 +167,8 @@ export interface FilmSetup {
   adjust: Adjust;
   /** Schärfe, Struktur und Farbrauschen, gerechnet über Nachbarn. */
   detail: Detail;
+  /** Objektivunschärfe und Nachschärfen nach Bereich. */
+  focus: FocusSetup;
   /** Eine Silberschicht, das Korn ist in allen Kanälen dasselbe. */
   bw: boolean;
   /** Push-Stufe, sie wählt bei manchen Filmen die Kurven. */
@@ -348,6 +354,7 @@ export function prepare(
     push: settings.pushStops,
     adjust: adjustOf(settings.edit),
     detail: detailOf(settings.edit),
+    focus: focusOf(settings.focus),
     neutral: [0, 1, 2].map((r) => FROM_REC2020[space].slice(r * 3, r * 3 + 3)) as Matrix,
     direct,
     filmLog: film.logExposure,

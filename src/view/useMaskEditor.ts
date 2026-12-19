@@ -5,15 +5,14 @@ import type { BrushSettings, MaskKind } from '../ui/MaskPanel.tsx';
 
 interface Args {
   masks: Mask[];
-  setMasks: (change: (all: Mask[]) => Mask[]) => void;
+  /** `key` fasst rasche Änderungen desselben Reglers zu einem Rückgängig-Schritt zusammen. */
+  setMasks: (change: (all: Mask[]) => Mask[], key?: string) => void;
   /** Das Werkzeug Masken ist offen. */
   active: boolean;
   /** Umrechnung zwischen Ausschnitt und ungeschnittenem Bild. */
   framing: Framing | undefined;
   /** Größe des ungeschnittenen Bilds in Pixeln. */
   size: { width: number; height: number } | undefined;
-  /** Es gibt einen Abzug, dann gilt als Erstes dessen Belichtung. */
-  printable: boolean;
 }
 
 /** Ein Strich oder Lasso, gezeichnet in Pixeln des Ausschnitts. */
@@ -38,7 +37,7 @@ function thin(points: Point[]): Point[] {
 }
 
 /** Zustand und Bedienung der Masken im Foto: auswählen, malen, Lasso, Ellipse. */
-export function useMaskEditor({ masks, setMasks, active, framing, size, printable }: Args) {
+export function useMaskEditor({ masks, setMasks, active, framing, size }: Args) {
   const [selected, setSelected] = useState<number | null>(null);
   const [brush, setBrush] = useState<BrushSettings>({ size: 35, opacity: 1, erase: false });
   const [tint, setTint] = useState(true);
@@ -71,7 +70,10 @@ export function useMaskEditor({ masks, setMasks, active, framing, size, printabl
   };
 
   const change = (id: number, patch: Partial<Mask>) =>
-    setMasks((all) => all.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+    setMasks(
+      (all) => all.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+      `mask-${id}-${Object.keys(patch).join()}`,
+    );
 
   const add = (kind: MaskKind) => {
     if (!size) return;
@@ -82,7 +84,7 @@ export function useMaskEditor({ masks, setMasks, active, framing, size, printabl
         : kind === 'ellipse'
           ? defaultEllipse(size.width, size.height)
           : { kind: 'lasso', points: [], closed: false, corners: kind === 'corners' };
-    setMasks((all) => [...all, newMask(id, shape, printable)]);
+    setMasks((all) => [...all, newMask(id, shape)]);
     setSelected(id);
     setRing(null);
     setLive(null);

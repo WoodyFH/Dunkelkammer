@@ -13,7 +13,8 @@ import type { DisplaySpace } from './color/spaces.ts';
 import { loadStock, type StockData } from './film/data.ts';
 import { FILMS, PAPERS, type Film } from './film/films.ts';
 import { apply, framing, NO_GEOMETRY, type Framing, type Geometry, type Point } from './film/geometry.ts';
-import { adjustPixel, type Edit } from './film/adjust.ts';
+import { adjustPixel, NO_EDIT, type Edit } from './film/adjust.ts';
+import { defaultFocus, isFocused, NO_FOCUS, type Focus, type FocusKind } from './film/focus.ts';
 import { buildField, type Mask, type MaskField } from './film/masks.ts';
 import { lightnessAt, solveExposure } from './film/meter.ts';
 import type { Highlights } from './film/highlights.ts';
@@ -29,6 +30,7 @@ import { EditPanel, type Tool } from './ui/EditPanel.tsx';
 import { Expert } from './ui/Expert.tsx';
 import { FilmPicker } from './ui/FilmPicker.tsx';
 import { Tabs } from './ui/Tabs.tsx';
+import { FocusOverlay } from './view/FocusOverlay.tsx';
 import { MaskOverlay } from './view/MaskOverlay.tsx';
 import { useMaskEditor } from './view/useMaskEditor.ts';
 import { UpdateNotice } from './ui/UpdateNotice.tsx';
@@ -505,8 +507,14 @@ function Developer(props: DeveloperProps) {
   // Belichtet wird jedes Bild für sich, alles andere gilt für die Rolle.
   const settings = useMemo(
     () =>
-      standard && { ...standard, ...chosen[film.id], exposureEv: item.exposureEv, edit: item.edit },
-    [standard, chosen, film, item.exposureEv, item.edit],
+      standard && {
+        ...standard,
+        ...chosen[film.id],
+        exposureEv: item.exposureEv,
+        edit: item.edit,
+        focus: item.focus,
+      },
+    [standard, chosen, film, item.exposureEv, item.edit, item.focus],
   );
 
   const info = developed?.info;
@@ -522,8 +530,6 @@ function Developer(props: DeveloperProps) {
 
   // ---- Ausschnitt und Bearbeiten ----------------------------------------
   const history = item.history;
-  const setHistory = (change: (all: Geometry[]) => Geometry[]) =>
-    onPhoto((p) => ({ history: change(p.history) }));
   const geometry = history.at(-1)!;
   const lastEdit = useRef({ key: '', at: 0 });
   const setFilmOn = (on: boolean) => onLook((l) => ({ ...l, filmOn: on }));
@@ -554,20 +560,48 @@ function Developer(props: DeveloperProps) {
     const same = lastEdit.current.key === key && now - lastEdit.current.at < 800;
     lastEdit.current = { key, at: now };
     changedAt.current = now;
-    setHistory((all) => {
+    onPhoto((p) => {
+      const all = p.history;
       const next = { ...all.at(-1)!, ...values };
-      return same && all.length > 1 ? [...all.slice(0, -1), next] : [...all.slice(-50), next];
+      const merged = same && all.length > 1;
+      return {
+        history: merged ? [...all.slice(0, -1), next] : [...all.slice(-50), next],
+        undo: merged ? p.undo : [...p.undo.slice(-49), { kind: 'geometry' }],
+      };
     });
   };
+
+  /** Merkt sich den Stand vor einer Änderung. Rasche Änderungen desselben Reglers sind ein Schritt. */
+  const remember = (key?: string): boolean => {
+    const now = performance.now();
+    const same = key !== undefined && lastEdit.current.key === key && now - lastEdit.current.at < 800;
+    lastEdit.current = { key: key ?? '', at: now };
+    return same;
+  };
+
+  /** Nimmt den jüngsten Schritt zurück, gleich ob Ausschnitt, Maske oder Fokus. */
+  const undo = () =>
+    onPhoto((p) => {
+      const step = p.undo.at(-1);
+      if (!step) return {};
+      const rest = p.undo.slice(0, -1);
+      if (step.kind === 'masks') return { undo: rest, masks: step.before };
+      if (step.kind === 'focus') return { undo: rest, focus: step.before };
+      return { undo: rest, history: p.history.length > 1 ? p.history.slice(0, -1) : p.history };
+    });
 
   // ---- Masken ------------------------------------------------------------
   // Der Abzug kennt Masken nur mit Film und nicht beim Dia, Schwarz-Weiß hat keine Druckfilter.
   const printable = paper !== null && filmOn;
   const bwFilm = data?.film.bw === true;
   const masks = item.masks;
-  const setMasks = (change: (all: Mask[]) => Mask[]) => {
+  const setMasks = (change: (all: Mask[]) => Mask[], key?: string) => {
     changedAt.current = performance.now();
-    onPhoto((p) => ({ masks: change(p.masks) }));
+    const same = remember(key);
+    onPhoto((p) => ({
+      masks: change(p.masks),
+      undo: same ? p.undo : [...p.undo.slice(-49), { kind: 'masks', before: p.masks }],
+    }));
   };
   const maskField = useMemo(
     () => (size && data ? buildField(masks, size, { print: printable, filter: !bwFilm }) : undefined),
@@ -579,7 +613,6 @@ function Developer(props: DeveloperProps) {
     active: tool === 'masks',
     framing: framed,
     size,
-    printable,
   });
 
   const autoEv = developed?.autoExposureEv;
@@ -590,6 +623,23 @@ function Developer(props: DeveloperProps) {
         ? makeLook(film, data, settings, autoEv, highlights, rendered, !filmOn, maskField)
         : undefined,
     [film, data, current, settings, autoEv, highlights, rendered, filmOn, maskField],
+  );
+
+  // Für „Vergleich“: derselbe Film und Ausschnitt, aber ohne Belichtung, Licht, Farbe,
+  // Details, Masken und Fokus aus dem Bearbeiten-Reiter. Der Film ist dabei immer an.
+  const beforeLook = useMemo(
+    () =>
+      data && current && standard && autoEv !== undefined && highlights && rendered
+        ? makeLook(
+            film,
+            data,
+            { ...standard, ...chosen[film.id], exposureEv: 0, edit: NO_EDIT, focus: NO_FOCUS },
+            autoEv,
+            highlights,
+            rendered,
+          )
+        : undefined,
+    [film, data, current, standard, chosen, autoEv, highlights, rendered],
   );
 
   /** Ob der Abzug in voller Auflösung zu den Reglern passt. */
@@ -607,6 +657,22 @@ function Developer(props: DeveloperProps) {
     if (exposureEv !== undefined) onPhoto(() => ({ exposureEv }));
     if (Object.keys(rest).length === 0) return;
     onLook((l) => ({ ...l, chosen: { ...l.chosen, [film.id]: { ...l.chosen[film.id], ...rest } } }));
+  };
+
+  const changeFocus = (values: Partial<Focus>) => {
+    changedAt.current = performance.now();
+    const same = remember(`focus-${Object.keys(values).join()}`);
+    onPhoto((p) => ({
+      focus: { ...p.focus, ...values },
+      undo: same ? p.undo : [...p.undo.slice(-49), { kind: 'focus', before: p.focus }],
+    }));
+  };
+
+  /** Linear oder radial: jede Art bringt eine passende Größe mit. */
+  const focusKind = (kind: FocusKind) => {
+    if (!size) return;
+    const radial = defaultFocus(size.width, size.height).size;
+    changeFocus({ kind, size: kind === 'linear' ? [0.12, 0] : radial });
   };
 
   const changeEdit = (values: Partial<Edit>) => {
@@ -843,6 +909,11 @@ function Developer(props: DeveloperProps) {
 
   const chooseTool = (next: Tool) => {
     setTool(next);
+    // Der Fokus wirkt sofort, wenn man das Werkzeug öffnet.
+    if (next === 'focus' && size && !isFocused(item.focus)) {
+      const base = item.focus === NO_FOCUS ? defaultFocus(size.width, size.height) : item.focus;
+      changeFocus({ ...base, blur: 50, transition: base.transition });
+    }
     // Die Messmarke gehört nur zum offenen Belichtungsmesser.
     if (next !== 'meter') {
       setMark(undefined);
@@ -852,6 +923,18 @@ function Developer(props: DeveloperProps) {
 
   const overlay = (toScreen: (point: Point) => Point, scale: number, box: Size) => {
     if (!framed || !size) return null;
+    if (tool === 'focus') {
+      return (
+        <FocusOverlay
+          focus={item.focus}
+          image={size}
+          framing={framed}
+          toScreen={toScreen}
+          scale={scale}
+          onChange={changeFocus}
+        />
+      );
+    }
     if (tool === 'masks') {
       return (
         <MaskOverlay
@@ -980,6 +1063,7 @@ function Developer(props: DeveloperProps) {
                 controls={photo}
                 picture={developed.picture}
                 look={look}
+                before={editing ? beforeLook : undefined}
                 wantFull={wantFull && developed.level === 'full'}
                 full={size}
                 frame={framed}
@@ -1037,7 +1121,7 @@ function Developer(props: DeveloperProps) {
             <EditPanel
               geometry={geometry}
               onGeometry={changeGeometry}
-              onUndo={history.length > 1 ? () => setHistory((all) => all.slice(0, -1)) : null}
+              onUndo={item.undo.length > 0 ? undo : null}
               onReset={
                 JSON.stringify(geometry) === JSON.stringify(NO_GEOMETRY)
                   ? null
@@ -1056,6 +1140,12 @@ function Developer(props: DeveloperProps) {
               onEdit={changeEdit}
               count={props.count}
               onApplyAll={props.onApplyEdit}
+              focusPanel={{
+                focus: item.focus,
+                onChange: changeFocus,
+                onKind: focusKind,
+                onReset: isFocused(item.focus) ? () => changeFocus({ ...NO_FOCUS, kind: item.focus.kind, size: item.focus.size, blur: 0, sharpen: 0 }) : null,
+              }}
               maskPanel={{
                 masks,
                 selected: editor.selected,

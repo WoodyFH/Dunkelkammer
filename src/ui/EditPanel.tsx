@@ -1,14 +1,15 @@
-import { Contrast, Crop, Focus, Frame, Layers, Palette, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
+import { Aperture, Contrast, Crop, Focus, Frame, Layers, Palette, RotateCcw, RotateCw, Sun, Undo2 } from 'lucide-react';
 import { useId, useState, type ComponentProps } from 'react';
 import type { Edit } from '../film/adjust.ts';
 import { ASPECTS, NO_GEOMETRY, type Aspect, type Geometry } from '../film/geometry.ts';
 import { TARGETS } from '../film/meter.ts';
 import { HELP, useHelp } from './help.tsx';
+import { FocusPanel } from './FocusPanel.tsx';
 import { MaskPanel } from './MaskPanel.tsx';
 import { Section } from './Section.tsx';
 import { Slider } from './Slider.tsx';
 
-export type Tool = 'crop' | 'align' | 'meter' | 'masks' | null;
+export type Tool = 'crop' | 'align' | 'meter' | 'masks' | 'focus' | null;
 
 interface Props {
   geometry: Geometry;
@@ -37,6 +38,7 @@ interface Props {
   count: number;
   onApplyAll: () => void;
   maskPanel: ComponentProps<typeof MaskPanel>;
+  focusPanel: ComponentProps<typeof FocusPanel>;
 }
 
 /** Ein Regler von −100 bis 100, null ändert nichts. */
@@ -176,6 +178,15 @@ export function EditPanel(props: Props) {
         {field('Schärfe', 'sharpness', HELP.sharpness, true)}
         {field('Struktur', 'structure', HELP.structure)}
         {field('Farbrauschen', 'colorNoise', HELP.colorNoise, true)}
+      </Section>
+
+      <Section
+        open={tool === 'focus'}
+        onToggle={() => onTool(tool === 'focus' ? null : 'focus')}
+        icon={<Aperture {...icon} />}
+        label={tool === 'focus' ? 'Fokus fertig' : 'Fokus'}
+      >
+        <FocusPanel {...props.focusPanel} />
       </Section>
 
       <Section

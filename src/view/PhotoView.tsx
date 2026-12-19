@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { Framing, Point } from '../film/geometry.ts';
 import type { DisplaySpace } from '../color/spaces.ts';
-import { Eye, Maximize, Minimize2 } from 'lucide-react';
+import { Columns2, Eye, Maximize, Minimize2 } from 'lucide-react';
 import {
   NoWebGpu,
   Renderer,
@@ -65,6 +65,8 @@ interface Props {
   space: DisplaySpace;
   label: string;
   controls: Ref<PhotoControls>;
+  /** Das Aussehen ohne die Bearbeitungen, für den Knopf „Vergleich“. Ohne Angabe gibt es ihn nicht. */
+  before?: Look;
   /** Das Bild liegt auf der Grafikkarte, die Zahlen dürfen verworfen werden. */
   onLoaded: () => void;
   onBusy: (stage: Stage | null) => void;
@@ -96,6 +98,7 @@ export function PhotoView(props: Props) {
   const painting = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [neutral, setNeutral] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const [zoom, setZoom] = useState({ percent: 0, fitted: true, full: false });
   // Für die Überlagerung, sie muss Zoom und Größe folgen.
   const [placed, setPlaced] = useState<{ view: View; width: number; height: number; css: number }>();
@@ -166,6 +169,9 @@ export function PhotoView(props: Props) {
       onProgress: (done) => {
         if (!gone) latest.current.onProgress(done);
       },
+      onBefore: () => {
+        if (!gone) redraw();
+      },
     }).then(
       (created) => {
         if (gone) return created.destroy();
@@ -212,6 +218,15 @@ export function PhotoView(props: Props) {
   }, [ready, look]);
 
   useEffect(() => {
+    if (ready) renderer.current!.setBefore(props.before ?? null);
+  }, [ready, props.before]);
+
+  // Ohne den Vergleich bleibt nichts hängen, auch wenn er mitten im Halten verschwindet.
+  useEffect(() => {
+    if (!props.before && comparing) compareBefore(false);
+  }, [props.before]);
+
+  useEffect(() => {
     if (!ready || !picture) return;
     renderer.current!.setPicture(picture, { width: fullWidth, height: fullHeight });
     if (!view.current) apply(fitView(latest.current.frame, surface()));
@@ -250,6 +265,14 @@ export function PhotoView(props: Props) {
   const compare = (on: boolean) => {
     show.current = on ? 'neutral' : 'film';
     setNeutral(on);
+    redraw();
+  };
+
+  /** Solange gehalten, ist der Abzug ohne die Bearbeitungen zu sehen. */
+  const compareBefore = (on: boolean) => {
+    show.current = on ? 'before' : 'film';
+    setComparing(on);
+    renderer.current?.setWantBefore(on);
     redraw();
   };
 
@@ -506,7 +529,7 @@ export function PhotoView(props: Props) {
   };
 
   let overlay: ReactNode = null;
-  if (props.overlay && placed) {
+  if (props.overlay && placed && !comparing) {
     const corner = origin(placed.view, placed);
     const scale = placed.view.scale * placed.css;
     overlay = props.overlay(
@@ -568,6 +591,28 @@ export function PhotoView(props: Props) {
           <Eye aria-hidden="true" size={16} strokeWidth={1.5} />
           Neutral
         </button>
+        {props.before && (
+          <button
+            type="button"
+            className="compare"
+            aria-label="Vergleich halten"
+            title="Gedrückt halten zeigt das Foto mit Film, aber ohne deine Bearbeitungen"
+            aria-pressed={comparing}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              compareBefore(true);
+            }}
+            onPointerUp={() => compareBefore(false)}
+            onPointerCancel={() => compareBefore(false)}
+            onKeyDown={(event) => (event.key === ' ' || event.key === 'Enter') && compareBefore(true)}
+            onKeyUp={() => compareBefore(false)}
+            onBlur={() => compareBefore(false)}
+            onContextMenu={(event) => event.preventDefault()}
+          >
+            <Columns2 aria-hidden="true" size={16} strokeWidth={1.5} />
+            Vergleich
+          </button>
+        )}
       </div>
     </>
   );

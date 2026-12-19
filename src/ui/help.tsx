@@ -51,6 +51,10 @@ export const HELP = {
   sharpness: 'Betont feine Kanten und Details, bevor der Film das Bild belichtet.',
   structure: 'Betont mittlere und große Kontraste und macht Oberflächen plastischer. Nach links wirkt das Bild weicher.',
   colorNoise: 'Glättet bunte Flecken im Rauschen und lässt die Helligkeit stehen.',
+  focusBlur:
+    'Wie stark alles außerhalb des scharfen Bereichs verschwimmt. Das ist echte Objektivunschärfe vor dem Film, helle Lichter werden zu Scheiben.',
+  focusTransition: 'Wie weich der Bereich vom Scharfen ins Unscharfe übergeht. Niedrige Werte ziehen eine feste Grenze.',
+  focusSharpen: 'Schärft nur den Bereich, der im Fokus bleibt. Außerhalb ändert sich nichts.',
   maskFilm:
     'Wie viel Licht der Film an dieser Stelle bekommt. Plus macht sie heller, minus dunkler. Der Film verarbeitet das wie eine echte Belichtung, helle Stellen laufen weich aus.',
   maskPrint:

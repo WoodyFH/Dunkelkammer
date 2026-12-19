@@ -85,7 +85,10 @@ test('Masken: Lasso, Pinsel und Radial ändern Film und Abzug und lassen sich ve
   await expect(page.locator('.mask-ring')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Lasso schließen' })).toHaveCount(0);
 
-  // Standard: der Abzug wird nachbelichtet, die Stelle wird dunkler.
+  // Eine neue Maske ändert nichts, bis ein Regler bewegt wird.
+  await expect(page.getByText('Die Maske wirkt, sobald du einen der Regler bewegst.')).toBeVisible();
+  expect(Math.abs(luma(before) - (await photoLuma(page, grey)))).toBeLessThan(3);
+  await slider(page, 'Belichtung Abzug').fill('0.7');
   await expect.poll(async () => luma(before) - (await photoLuma(page, grey))).toBeGreaterThan(8);
   // Außerhalb bleibt das Bild stehen.
   expect(Math.abs(luma(beforeOther) - (await photoLuma(page, other)))).toBeLessThan(3);
@@ -131,6 +134,8 @@ test('Masken: Lasso, Pinsel und Radial ändern Film und Abzug und lassen sich ve
   await expect(page.locator('.mask-live')).toHaveCount(1);
   await page.mouse.up();
   await expect(page.locator('.mask-live')).toHaveCount(0);
+  expect(Math.abs(luma(beforeOther) - (await photoLuma(page, other)))).toBeLessThan(3);
+  await slider(page, 'Belichtung Abzug').fill('0.7');
   await expect.poll(async () => luma(beforeOther) - (await photoLuma(page, other))).toBeGreaterThan(8);
   await page.getByRole('button', { name: 'Strich zurück' }).click();
   await expect.poll(async () => Math.abs(luma(beforeOther) - (await photoLuma(page, other)))).toBeLessThan(4);
@@ -198,6 +203,7 @@ test('Masken: Lasso frei schließt beim Loslassen, die Ellipse folgt ihren Anfas
   await page.mouse.up();
   await expect(page.locator('.mask-live')).toHaveCount(0);
   await expect(page.locator('.mask-ring')).toHaveCount(1);
+  await slider(page, 'Belichtung Abzug').fill('0.7');
   await expect.poll(async () => before - (await photoLuma(page, grey))).toBeGreaterThan(8);
   await page.getByRole('button', { name: 'Lasso 1 löschen' }).click();
 
@@ -227,5 +233,53 @@ test('Masken: Lasso frei schließt beim Loslassen, die Ellipse folgt ihren Anfas
   const x1 = (await center.boundingBox())!.x;
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await center.boundingBox())!.x).toBeGreaterThan(x1 + 1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('Masken: Rückgängig nimmt Masken zurück, der Name lässt sich ändern', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'synthetisch.dng',
+    mimeType: 'image/x-adobe-dng',
+    buffer: Buffer.from(makeDng(800, 600, patches)),
+  });
+  await ready(page);
+  await page.getByRole('button', { name: 'Bearbeiten' }).click();
+  const undo = page.getByRole('button', { name: 'Rückgängig' });
+  await expect(undo).toBeDisabled();
+  await page.getByRole('button', { name: 'Masken', exact: true }).click();
+  const list = page.getByRole('list', { name: 'Masken' }).locator('li');
+
+  await page.getByRole('button', { name: 'Radial' }).click();
+  await expect(list).toHaveCount(1);
+  await expect(undo).toBeEnabled();
+
+  // Der Regler ist ein Schritt, auch wenn man ihn zieht.
+  await slider(page, 'Belichtung Abzug').fill('0.5');
+  await slider(page, 'Belichtung Abzug').fill('1.5');
+  await undo.click();
+  await expect(slider(page, 'Belichtung Abzug')).toHaveValue('0');
+  await undo.click();
+  await expect(list).toHaveCount(0);
+  await expect(undo).toBeDisabled();
+
+  // Löschen lässt sich ebenso zurücknehmen.
+  await page.getByRole('button', { name: 'Pinsel', exact: true }).click();
+  await page.getByRole('button', { name: 'Pinsel 1 löschen' }).click();
+  await expect(list).toHaveCount(0);
+  await undo.click();
+  await expect(list).toHaveCount(1);
+
+  // Ein Klick wählt die Maske, danach ist ihr Name ein Feld.
+  await page.getByRole('button', { name: 'Pinsel 1', exact: true }).click();
+  const name = page.getByRole('textbox', { name: 'Name der Maske' });
+  await name.fill('Himmel');
+  await name.press('Enter');
+  await expect(page.getByRole('button', { name: 'Himmel löschen' })).toBeVisible();
+  await page.getByRole('button', { name: 'Radial' }).click();
+  await expect(page.getByRole('button', { name: 'Himmel ausblenden' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Name der Maske' })).toHaveValue('Radial 1');
+  await page.getByRole('button', { name: 'Himmel löschen' }).click();
+  await expect(list).toHaveCount(1);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });

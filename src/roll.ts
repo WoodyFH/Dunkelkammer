@@ -7,6 +7,7 @@
 import { FILMS } from './film/films.ts';
 import { NO_EDIT, type Edit } from './film/adjust.ts';
 import { NO_GEOMETRY, type Geometry } from './film/geometry.ts';
+import { NO_FOCUS, type Focus } from './film/focus.ts';
 import { NO_MASKS, type Mask } from './film/masks.ts';
 import type { Settings } from './film/setup.ts';
 import { decodeInWorker } from './raw/decodeInWorker.ts';
@@ -17,6 +18,12 @@ export interface RollLook {
   chosen: Record<string, Partial<Settings>>;
   filmOn: boolean;
 }
+
+/** Ein Schritt, den „Rückgängig“ zurücknimmt. Ausschnitt-Schritte stehen in `history`. */
+export type Step =
+  | { kind: 'geometry' }
+  | { kind: 'masks'; before: Mask[] }
+  | { kind: 'focus'; before: Focus };
 
 export interface Photo {
   id: number;
@@ -30,6 +37,10 @@ export interface Photo {
   edit: Edit;
   /** Masken für Film und Abzug, in Koordinaten des ungeschnittenen Bilds. */
   masks: Mask[];
+  /** Fokus: scharfer Bereich, Unschärfe außen, Nachschärfen innen. */
+  focus: Focus;
+  /** Die letzten Schritte an Ausschnitt, Masken und Fokus, der jüngste zuletzt. */
+  undo: Step[];
   /** Eigene Einstellungen, sonst gelten die der Rolle. */
   own?: RollLook;
   /** Stand beim letzten Export. */
@@ -45,13 +56,15 @@ export const newPhoto = (file: File, id: number): Photo => ({
   exposureEv: 0,
   edit: NO_EDIT,
   masks: NO_MASKS,
+  focus: NO_FOCUS,
+  undo: [],
 });
 
 /** Alles, was das exportierte Bild bestimmt. */
 export const signature = (photo: Photo, look: RollLook) =>
-  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit, photo.masks]);
+  JSON.stringify([look, photo.history.at(-1), photo.exposureEv, photo.edit, photo.masks, photo.focus]);
 
-const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT, NO_MASKS]);
+const UNTOUCHED = JSON.stringify([START_LOOK, NO_GEOMETRY, 0, NO_EDIT, NO_MASKS, NO_FOCUS]);
 
 /** So, wie es ist, noch nicht exportiert. Vor dem Verwerfen wird dann gefragt. */
 export const isUnsaved = (photo: Photo, shared: RollLook) =>

@@ -40,6 +40,14 @@ Drei Bereiche unter „Bearbeiten“, die wie die anderen Werkzeuge aufklappen. 
 
 Ein Bereich unter „Bearbeiten“ wie die anderen. Oben vier Knöpfe für die Form (Pinsel, Radial, Lasso frei, Lasso mit Ecken), darunter die Liste mit Auge und Papierkorb, darunter die Regler der gewählten Maske. Die Fläche der gewählten Maske liegt rot und halbtransparent über dem Foto, Linien und Anfasser sind weiß mit dunkler Kontur. Der Anfasser zum Drehen und der erste Lassopunkt tragen den Akzent. Beim Schließen des Lassos weitet sich ein Kreisring vom ersten Punkt aus (450 ms, ohne Bewegung sofort weg). Beim Malen gehört die Berührung dem Pinsel.
 
+## Fokus
+
+Ein Bereich unter „Bearbeiten“, der beim Öffnen sofort wirkt. Zwei Knöpfe für Radial und Linear, drei Regler (Unschärfe, Übergang, Nachschärfen), „Fokus zurücksetzen“. Im Foto stehen der Rand des scharfen Bereichs (weiß gestrichelt mit dunkler Kontur), der Übergang als feinere Linie und die Anfasser wie bei den Masken. Der obere Punkt dreht den Bereich.
+
+## Vergleich
+
+Neben „Neutral“ unter dem Foto, nur im Bearbeiten-Reiter. Wie „Neutral“ ein Halteknopf, mit Maus, Finger und Tastatur.
+
 ## Mehrere Fotos
 
 Unter dem Foto eine schmale Leiste mit kleinen Bildern, „+“, „×“ und „Alle exportieren“. Ein Haken zeigt exportierte, ein gelber Punkt eigene Einstellungen. Der Kontaktbogen richtet die Spaltenzahl nach dem Format des Fotos. Über der Zeichenfläche der normale Zeiger, beim Vergrößern die Hand. Während des Ladens läuft ein Band unter dem Hinweis.

@@ -99,6 +99,12 @@ struct Params {
   // Dichte der Druckfilter in CC (Cyan, Magenta, Gelb), dann ein Schalter, ob sie
   // sich je Pixel verschieben lassen
   printCc: vec4f,
+  // Fokus: Art (0 aus, 1 radial, 2 linear), Mitte, Drehung
+  focusA: vec4f,
+  // Halbachsen (linear: halbe Breite), Breite des Übergangs
+  focusB: vec4f,
+  // Größte Unschärfe (Anteil der langen Kante), Nachschärfen
+  focusC: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -487,8 +493,82 @@ fn filmGain(at: vec2i) -> f32 {
   return p.film.x * exp2(maskAt(at).x);
 }
 
+// ---- Fokus -----------------------------------------------------------------
+
+// Wie unscharf ein Ort ist: 0 im scharfen Bereich, 1 ganz außen.
+fn focusBlur(at: vec2i) -> f32 {
+  if (p.focusA.x < 0.5) { return 0.0; }
+  let dims = vec2f(textureDimensions(source, 0));
+  let pos = (sourceUv(at) - p.focusA.yz) * dims / max(dims.x, dims.y);
+  let c = cos(p.focusA.w);
+  let s = sin(p.focusA.w);
+  let along = pos.x * c + pos.y * s;
+  let across = -pos.x * s + pos.y * c;
+  if (p.focusA.x < 1.5) {
+    let r = length(vec2f(along / p.focusB.x, across / p.focusB.y));
+    return smooth3(1.0, 1.0 + p.focusB.z, r);
+  }
+  return smooth3(p.focusB.x, p.focusB.x + p.focusB.z, abs(across));
+}
+
+// Ein Ort des Quellbilds in Pixeln der Stufe 0.
+fn sourcePos(at: vec2i) -> vec2f {
+  let scale = f32(1u << tile.level);
+  if (tile.framed == 0u) { return (vec2f(at) + 0.5) * scale; }
+  let q = tile.frame * vec3f((vec2f(at) + 0.5) * scale, 1.0);
+  return q.xy / q.z;
+}
+
+// Wie picture, an einem Ort zwischen den Pixeln und aus einer gröberen Stufe.
+fn pictureAt(pos: vec2f, coarser: u32) -> vec3f {
+  let lvl = tile.level + coarser;
+  let size = vec2i(textureDimensions(source, lvl));
+  let scale = f32(1u << tile.level);
+  var s: vec2f;
+  if (tile.framed == 0u) {
+    s = pos * scale / f32(1u << lvl);
+  } else {
+    let q = tile.frame * vec3f(pos * scale, 1.0);
+    s = q.xy / q.z / f32(1u << lvl);
+  }
+  let base = vec2i(floor(s));
+  return textureLoad(source, vec2i(mirrorIndex(base.x, size.x), mirrorIndex(base.y, size.y)), lvl).rgb;
+}
+
+const GOLDEN: f32 = 2.39996323;
+const DISC: u32 = 40u;
+
+// Das Foto an einem Pixel, vor dem Film: mit Objektivunschärfe als Scheibe.
+fn scene(at: vec2i) -> vec3f {
+  var radius = 0.0;
+  if (p.focusC.x > 0.0) {
+    let b = focusBlur(at);
+    if (b > 0.0) {
+      let step = length(sourcePos(at + vec2i(1, 0)) - sourcePos(at));
+      let dims = vec2f(textureDimensions(source, 0));
+      radius = p.focusC.x * b * max(dims.x, dims.y) / max(step, 1e-6);
+    }
+  }
+  if (radius < 0.6) { return adjustPixel(picture(at)); }
+
+  // Die Abtastpunkte liegen auf einer Spirale, je Pixel gedreht, damit keine
+  // Ringe stehen bleiben. Gröbere Stufen der Quelle füllen die Lücken.
+  let spacing = radius * 0.28;
+  let coarser = min(u32(max(floor(log2(max(spacing, 1.0))), 0.0)), textureNumLevels(source) - 1u - tile.level);
+  let h = pcg4d(vec4u(bitcast<u32>(at.x), bitcast<u32>(at.y), 7u, 0u));
+  let turn = f32(h.x >> 8u) / 16777216.0 * 6.28318530718;
+  let center = vec2f(at) + 0.5;
+  var sum = vec3f(0.0);
+  for (var i = 0u; i < DISC; i++) {
+    let d = radius * sqrt((f32(i) + 0.5) / f32(DISC));
+    let a = f32(i) * GOLDEN + turn;
+    sum += pictureAt(center + d * vec2f(cos(a), sin(a)), coarser);
+  }
+  return adjustPixel(sum / f32(DISC));
+}
+
 fn exposed(at: vec2i) -> vec3f {
-  return boost(filmRaw(adjustPixel(picture(at))) * filmGain(at));
+  return boost(filmRaw(scene(at)) * filmGain(at));
 }
 
 @compute @workgroup_size(8, 8)
@@ -502,7 +582,7 @@ fn tileExpose(@builtin(global_invocation_id) id: vec3u) {
 fn tileNeutral(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
   let at = tile.origin + vec2i(id.xy);
-  let rgb = clamp(p.neutral * (adjustPixel(picture(at)) * filmGain(at)), vec3f(0.0), vec3f(1.0));
+  let rgb = clamp(p.neutral * (scene(at) * filmGain(at)), vec3f(0.0), vec3f(1.0));
   bufT[id.y * tile.size + id.x] = vec4f(rgb, 1.0);
   let inner = id.xy - vec2u(tile.margin);
   if (all(id.xy >= vec2u(tile.margin))
@@ -529,7 +609,12 @@ fn tileDetail(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(tile.size, tile.rows))) { return; }
   let i = id.y * tile.size + id.x;
   let a = bufA[i].rgb;
-  bufA[i] = vec4f(max(a + p.detail.x * (a - bufD[i].rgb) + p.detail.y * (a - bufE[i].rgb), vec3f(0.0)), 0.0);
+  // Das Nachschärfen des Fokus gilt dort, wo es scharf bleibt.
+  var sharpness = p.detail.x;
+  if (p.focusC.y > 0.0) {
+    sharpness += p.focusC.y * (1.0 - focusBlur(tile.origin + vec2i(id.xy)));
+  }
+  bufA[i] = vec4f(max(a + sharpness * (a - bufD[i].rgb) + p.detail.y * (a - bufE[i].rgb), vec3f(0.0)), 0.0);
 }
 
 // Vorlauf über das ganze Bild in kleiner Auflösung, für den weiten Ausläufer

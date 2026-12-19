@@ -36,6 +36,8 @@ export interface Mask {
   feather: number;
   invert: boolean;
   visible: boolean;
+  /** Eigener Name, sonst zählt die Liste je Art durch. */
+  name?: string;
   /** Belichtung des Films in Blendenstufen, mehr ist heller. */
   film: number;
   /** Belichtung des Abzugs in Blendenstufen, mehr ist dunkler. */
@@ -57,19 +59,16 @@ export const brushRadius = (size: number) => 0.002 + (size / 100) ** 2 * 0.15;
 
 const DEFAULT_FEATHER = { brush: 0.35, ellipse: 0.45, lasso: 0.12 } as const;
 
-/**
- * Eine neue Maske mit einer Wirkung, die man sofort sieht. Wo es keinen Abzug
- * gibt (Dia, ohne Film), wirkt die Belichtung des Films.
- */
-export function newMask(id: number, shape: Shape, printable: boolean): Mask {
+/** Eine neue Maske. Sie ändert nichts, bis ein Regler bewegt wird. */
+export function newMask(id: number, shape: Shape): Mask {
   return {
     id,
     shape,
     feather: DEFAULT_FEATHER[shape.kind],
     invert: false,
     visible: true,
-    film: printable ? 0 : -0.7,
-    print: printable ? 0.7 : 0,
+    film: 0,
+    print: 0,
     warm: 0,
     tint: 0,
   };
@@ -86,8 +85,9 @@ export function defaultEllipse(width: number, height: number): Shape {
   };
 }
 
-/** Name für die Liste, gezählt je Art. */
+/** Name für die Liste: der eigene oder gezählt je Art. */
 export function nameOf(masks: Mask[], mask: Mask): string {
+  if (mask.name?.trim()) return mask.name.trim();
   const same = masks.filter((m) => kindOf(m) === kindOf(mask));
   const label = { brush: 'Pinsel', ellipse: 'Radial', lasso: 'Lasso' }[mask.shape.kind];
   return `${label} ${same.indexOf(mask) + 1}`;

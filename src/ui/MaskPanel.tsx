@@ -45,13 +45,21 @@ const ADD: { kind: MaskKind; label: string; icon: typeof Brush }[] = [
   { kind: 'corners', label: 'Lasso mit Ecken', icon: Pentagon },
 ];
 
+/** Eine fertige Maske ändert nichts, bis man einen Regler bewegt. */
+const quiet = (mask: Mask) =>
+  mask.film === 0 && mask.print === 0 && mask.warm === 0 && mask.tint === 0
+    ? 'Die Maske wirkt, sobald du einen der Regler bewegst.'
+    : '';
+
 const hint = (mask: Mask): string => {
   const { shape } = mask;
   if (shape.kind === 'brush') {
-    return shape.strokes.length === 0 ? 'Male im Foto die Stelle an, die anders belichtet werden soll.' : '';
+    return shape.strokes.length === 0
+      ? 'Male im Foto die Stelle an, die anders belichtet werden soll.'
+      : quiet(mask);
   }
-  if (shape.kind === 'ellipse') return 'Ziehe die Mitte, die Seiten und den oberen Punkt im Foto.';
-  if (shape.closed) return '';
+  if (shape.kind === 'ellipse') return `Ziehe die Mitte, die Seiten und den oberen Punkt im Foto. ${quiet(mask)}`.trim();
+  if (shape.closed) return quiet(mask);
   return shape.corners
     ? 'Tippe die Eckpunkte an. Ein Tipp auf den ersten Punkt schließt die Form.'
     : 'Zieh im Foto eine Linie um die Stelle. Beim Loslassen schließt sich die Form.';
@@ -133,15 +141,26 @@ export function MaskPanel(props: Props) {
         <ul className="mask-list" aria-label="Masken">
           {masks.map((item) => (
             <li key={item.id} data-selected={item.id === selected || undefined}>
-              <button
-                type="button"
-                className="pick"
-                aria-pressed={item.id === selected}
-                onClick={() => props.onSelect(item.id === selected ? null : item.id)}
-              >
-                {nameOf(masks, item)}
-                {!item.visible && <span className="tag">ausgeblendet</span>}
-              </button>
+              {item.id === selected ? (
+                // Ein weiterer Klick auf den Namen der gewählten Maske benennt sie um.
+                <input
+                  className="pick name"
+                  type="text"
+                  aria-label="Name der Maske"
+                  maxLength={40}
+                  value={item.name ?? nameOf(masks, item)}
+                  onChange={(event) => props.onChange(item.id, { name: event.target.value })}
+                  onBlur={(event) => {
+                    if (event.target.value.trim() === '') props.onChange(item.id, { name: undefined });
+                  }}
+                  onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+                />
+              ) : (
+                <button type="button" className="pick" onClick={() => props.onSelect(item.id)}>
+                  {nameOf(masks, item)}
+                  {!item.visible && <span className="tag">ausgeblendet</span>}
+                </button>
+              )}
               <button
                 type="button"
                 className="icon"

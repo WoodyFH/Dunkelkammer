@@ -18,7 +18,7 @@ const grid = gridOf(IMAGE.width, IMAGE.height);
 const at = (cover: Uint8Array, x: number, y: number) => cover[y * grid.width + x]! / 255;
 
 const make = (shape: Shape, change: Partial<Mask> = {}): Mask => ({
-  ...newMask(1, shape, true),
+  ...newMask(1, shape),
   feather: 0,
   ...change,
 });

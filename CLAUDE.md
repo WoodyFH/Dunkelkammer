@@ -2,7 +2,7 @@
 
 PWA, die RAW-Fotos wie analogen Film entwickelt (Belichtung, Entwicklung, Abzug, Scan). Keine Filter-App. Alles läuft lokal im Browser.
 
-Stand: Phase 5, E3 (Licht, Farbe, Details), die Filmrolle und die Masken sind fertig. Als Nächstes der Fokus-Effekt. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
+Stand: Phase 5, E3 (Licht, Farbe, Details), die Filmrolle, die Masken und der Fokus sind fertig. Als Nächstes Filter vor dem Objektiv. Die App-Tests laufen mit reduzierter Bewegung, `tests/e2e/motion.spec.ts` schaltet sie ein. Live unter https://woodyfh.github.io/Dunkelkammer/, jeder Push auf `main` veröffentlicht neu (`.github/workflows/deploy.yml`). Nach jeder Phase wird gestoppt und auf das Okay gewartet.
 
 Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widersprüchen gilt er vor dem ursprünglichen Auftrag.
 
@@ -14,8 +14,8 @@ Am 16.12.2026 kam der Zusatz „Dunkelkammer Erweiterungen“ dazu. Bei Widerspr
 - **Masken.** Filmbelichtung, Druckbelichtung und Druckfilter sind je Pixel über eine Maskentextur steuerbar. Masken wirken vor dem jeweiligen Schritt, nie auf das fertige Bild. Sie liegen in Koordinaten des ungeschnittenen Bilds.
 - **Belichtung bleibt sichtbar.** Der Abzug gleicht nur Push/Pull aus, nicht „Belichtung“. Der Referenzvergleich nutzt dieselben Einstellungen.
 
-**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3, die Filmrolle und die Masken.
-- Danach **Fokus-Effekt wie in Snapseed** (dem Nutzer wichtig, nicht vergessen) mit Nachschärfen, Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
+**Pakete, je eines nach dem anderen, danach wird gestoppt.** Reihenfolge und Wünsche vom Nutzer, Stand 16.12.2026. Erledigt sind Expertenmodus, E1, E2, E3, die Filmrolle, die Masken und der Fokus.
+- Danach Filter vor dem Objektiv, dann die übrigen Punkte aus dem Auftrag.
 
 **Nicht bauen:** Leuchttisch, Retusche, Objektentfernung, automatische Motiverkennung.
 
@@ -53,6 +53,7 @@ src/film/data.ts           Lädt die Tabellen aus public/data/
 src/film/films.ts          Alle Filme mit Beschreibung, Papier und Push-Profilen
 src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
 src/film/adjust.ts        Licht, Farbe und Details des Fotos vor dem Film
+src/film/focus.ts         Fokus: scharfer Bereich, Objektivunschärfe, Nachschärfen
 src/film/masks.ts         Masken: Formen, weiche Kante, Textur mit vier Werten je Pixel
 src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
 src/film/shader.ts         Dasselbe in WGSL, dazu die Schritte je Kachel und das Korn
@@ -64,6 +65,7 @@ src/view/exportJpeg.ts     JPEG in Streifen aus der Textur
 src/ui/                    Filmliste, Regler, Expertenmodus, Kontaktbogen, Versionshinweis, Maskenliste
 src/view/MaskOverlay.tsx   Fläche, Lasso und Ellipsen-Anfasser über dem Foto
 src/view/useMaskEditor.ts  Auswahl, Malen und Lasso der Masken
+src/view/FocusOverlay.tsx  Rand, Übergang und Anfasser des Fokus
 src/App.tsx                Zusammenspiel von Dekodieren, Regler, Abzug und Export
 reference/                 Python 3.13 mit uv, spektrafilm auf Commit 3bb2c2d
 tests/gpu/                 Shader gegen spektrafilm
@@ -134,9 +136,23 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Film** wirkt in `exposed()` und in `tileNeutral`, also noch vor Streuung, Halation und Korn. **Abzug und Filter** wirken nur in `printAndScan()`, das Negativ bleibt unberührt. Die Filter laufen über `printThrough()` mit den Tabellen `lamp` und `paperSensitivity`, genau wie `paperLight` in `setup.ts`. Ohne Filterwert nimmt der Shader den alten Weg.
 - Beim Diafilm und ohne Film gibt es keinen Abzug, dort zählt nur die Belichtung des Films. Bei Schwarz-Weiß gibt es keine Druckfilter. `buildField(masks, size, { print, filter })` setzt das um.
 - Zwischenstufen der Engine: `Look.masks.filmKey` steckt im Schlüssel der vorgelagerten Stufen, die Abzugswerte nicht. Ein Regler für den Abzug rechnet deshalb nur Abzug und Scan neu.
+- Eine neue Maske ändert nichts, bis ein Regler bewegt wird. Masken haben einen eigenen Namen (ein Klick auf den Namen der gewählten Maske schreibt ihn um).
+- „Rückgängig“ nimmt Schritte an Ausschnitt, Masken und Fokus in der Reihenfolge zurück (`Photo.undo`, Regler im Zug zählen als ein Schritt).
 - Die Maske gehört zum Foto (`Photo.masks`), sie wird nicht auf andere übertragen. Der Belichtungsmesser und die Lichterschätzung rechnen sie nicht mit.
 - **Bedienung.** Pinsel (Größe, Deckkraft, Radierer, Strich zurück), Radial (Mitte, Seiten, oberer Punkt zum Drehen, auch mit Pfeiltasten), Lasso frei (schließt beim Loslassen) und Lasso mit Ecken (Tipp auf den ersten Punkt schließt). Der kleine Ring zeigt, wo sich das Lasso schloss. Ein zweiter Finger bricht den Strich ab und zoomt. Die gewählte Maske ist rot eingefärbt, das lässt sich abschalten.
 - Gemalt wird ohne Wirkung, bis der Strich fertig ist, dann rechnet die Vorschau neu. Rechenzeit der Textur in Node: Ellipse 100 bis 170 ms beim ersten Mal, bei geändertem Wert rund 50 ms. Ein neuer Strich kommt dank gemerktem Stand ohne die alten aus.
+
+## Fokus
+
+- `src/film/focus.ts`. Wie in Snapseed: ein scharfer Bereich (radial als Ellipse oder linear als Streifen, mit Mitte, Größe und Drehung), außen Unschärfe, dazu ein weicher Übergang, innen Nachschärfen. Öffnet man das Werkzeug, wirkt er sofort (Unschärfe 50).
+- Die **Unschärfe** ist eine Scheibe aus dem Licht der Szene vor dem Film (`scene()` im Shader, 40 Abtastpunkte auf einer Spirale, je Pixel gedreht, gröbere Mip-Stufen füllen die Lücken). Lichter werden so zu Scheiben, das Licht bleibt erhalten. Der größte Radius ist 2,5 % der langen Kante und gilt unabhängig von Auflösung und Ausschnitt. Gemittelt wird das Sensor-RGB, dann folgt `adjustPixel`, dann der Film. Näherung: Die Scheibe ist gleichmäßig hell und hat keine Blendenlamellen oder Randüberhöhung.
+- Das **Nachschärfen** ist die unscharfe Maske von „Schärfe“, gewichtet mit (1 − Unschärfe), gilt also nur im scharfen Bereich.
+- Der Mittelpunkt steht in Anteilen von Breite und Höhe des ungeschnittenen Bilds, Längen in Anteilen der langen Kante. Der Bereich liegt damit auch im Ausschnitt an derselben Stelle (`sourceUv()`).
+- Der Fokus gehört zum Foto (`Photo.focus`). Er wirkt auch bei ausgeschaltetem Film. Belichtungsmesser und Lichterschätzung rechnen ihn nicht mit.
+
+## Vergleich
+
+Im Bearbeiten-Reiter steht neben „Neutral“ der Knopf „Vergleich“. Gehalten zeigt er den Abzug mit Film und Ausschnitt, aber ohne Belichtung, Licht, Farbe, Details, Masken und Fokus (`beforeLook` in `App.tsx`, `Show = 'before'` im Renderer). Der Film ist dabei immer an. Gerechnet wird in der Vorschau erst beim Drücken und dann gemerkt, solange sich Film und Ausschnitt nicht ändern. Beim Halten verschwinden die Anfasser.
 
 ## Filmrolle
 

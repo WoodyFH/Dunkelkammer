@@ -1666,3 +1666,30 @@ button.primary .progress[data-unknown] {
     animation-duration: 1ms;
   }
 }
+
+/* ---- Fokus ---------------------------------------------------------------- */
+
+.focus-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.crop.masks .focus-edge {
+  fill: none;
+  stroke: rgb(255 255 255 / 0.5);
+  stroke-width: 1;
+}
+
+/* Der Name der gewählten Maske lässt sich direkt ändern. */
+.mask-list input.name {
+  min-width: 0;
+  padding: 0 12px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-m);
+  min-height: var(--tap);
+}
