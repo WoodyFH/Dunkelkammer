@@ -52,6 +52,7 @@ src/raw/dng.ts             DNG-Opcodes, Randaufhellung
 src/film/data.ts           Lädt die Tabellen aus public/data/
 src/film/films.ts          Alle Filme mit Beschreibung, Papier und Push-Profilen
 src/film/setup.ts          Regler, Vergrößererlicht, Abzugsbelichtung, Push-Näherung
+src/film/adjust.ts        Licht, Farbe und Details des Fotos vor dem Film
 src/film/model.ts          Filmmodell je Pixel in TypeScript (Konstanten und Tests)
 src/film/shader.ts         Dasselbe in WGSL, dazu die Schritte je Kachel und das Korn
 src/film/blur.ts           Gaußfilter und rekursiver Filter wie in spektrafilm
@@ -113,6 +114,15 @@ tests/gpu/                 Shader gegen spektrafilm
 - **Belichtungsmesser** (`src/film/meter.ts`): Mittel einer Fläche (0,8 % der langen Kante), Ziele L* 30, 50 und 75, gesucht durch das TypeScript-Modell ohne Korn und Halation. Die Marke gibt es nur bei offenem Messer.
 - **Kontaktbogen** wurde bei hohen Bildern zum Streifen, weil jeder gelesene Streifen den vorigen ersetzte.
 - **iPhone-Kennung** `iPhone13,2` ist das iPhone 12, `src/raw/camera.ts` übersetzt.
+
+## Licht, Farbe und Details (E3)
+
+- `src/film/adjust.ts` rechnet im linearen Arbeitsfarbraum vor der Filmbelichtung. Alle Regler stehen auf −100 bis 100, null ist bitgleich unverändert (Schalter im Shader), der Referenzvergleich bleibt also gültig.
+- **Licht.** Kontrast, Lichter, Tiefen, Weiß und Schwarz verschieben die Helligkeit in Blendenstufen um Mittelgrau (18,4 %), die Farbe bleibt im Verhältnis. Die Kurve steigt immer, sonst werden Lichter, Tiefen, Weiß und Schwarz gemeinsam zurückgenommen.
+- **Farbe.** Temperatur als Verschiebung der angenommenen Lichtfarbe in Mired (Planck-Kurve nach Kim), Tönung als Grünverstärkung, Sättigung und Dynamik in der Helligkeit-Farbe-Zerlegung des linearen Bilds. Näherung, nicht Lightrooms Kurven.
+- **Details** laufen über Nachbarn, vor dem Film, in µm auf dem Film (Schärfe 9, Struktur 280, Farbrauschen 22) und damit unabhängig von Auflösung und Ausschnitt. Farbrauschen glättet nur die Farbe, Schärfe und Struktur sind unscharfe Masken.
+- Die Werte gehören zum einzelnen Bild (`Photo.edit`). „Auf alle Fotos übertragen“ kopiert sie.
+- Der Belichtungsmesser und die Lichterschätzung rechnen die Bearbeitung mit.
 
 ## Filmrolle
 
